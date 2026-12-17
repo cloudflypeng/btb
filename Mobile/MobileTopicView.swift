@@ -19,7 +19,7 @@ struct MobileTopicSquareView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .navigationDestination(item: $selected) { topic in
             MobileTopicView(topic: topic)
         }
@@ -34,21 +34,14 @@ struct MobileTopicSquareView: View {
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(AppTheme.text(scheme))
             Spacer()
-            Button {
+            MobileRefreshButton(disabled: model.isLoadingTopicSquare) {
                 Task { await model.loadTopicSquare(force: true) }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(model.isLoadingTopicSquare)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
@@ -181,7 +174,7 @@ struct MobileTopicView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("话题")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .refreshable {
             await model.refreshTopic()
         }

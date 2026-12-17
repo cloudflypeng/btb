@@ -27,25 +27,33 @@ struct MobileDiscoverView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+        VStack(spacing: 0) {
+            HStack {
                 Text("发现")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(AppTheme.text(scheme))
-                    .padding(.top, 8)
-
-                searchEntry
-
-                exploreList
-
-                MobileSectionHeader(title: "直播与番剧")
-
-                liveAnimeList
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    searchEntry
+
+                    exploreList
+
+                    MobileSectionHeader(title: "直播与番剧")
+
+                    liveAnimeList
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
         .background(AppTheme.background(scheme))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -85,11 +93,11 @@ struct MobileDiscoverView: View {
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.secondary(scheme))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppTheme.placeholder(scheme))
                 Text("搜索视频、UP 主、番剧")
-                    .font(.system(size: 14))
-                    .foregroundStyle(AppTheme.secondary(scheme))
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppTheme.placeholder(scheme))
                 Spacer()
             }
             .padding(.horizontal, 16)

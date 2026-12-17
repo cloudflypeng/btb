@@ -15,6 +15,21 @@ final class MobileRouter {
     /// The bottom bar is off-screen: the feed owns the whole screen while it
     /// scrolls down, exactly like the header.
     var tabBarHidden = false
+    private var pushedBarDepth = 0
+
+    /// 推入页出现：收起底部自绘栏（B1-7）。允许多层推入页嵌套。
+    func pushHidesTabBar() {
+        pushedBarDepth += 1
+        tabBarHidden = true
+    }
+
+    /// 推入页消失：回到根页面时恢复底栏。
+    func popHidesTabBar() {
+        pushedBarDepth = max(0, pushedBarDepth - 1)
+        if pushedBarDepth == 0 {
+            tabBarHidden = false
+        }
+    }
     var rootVideo: VideoItem?
     var path: [MobileSheetRoute] = []
 

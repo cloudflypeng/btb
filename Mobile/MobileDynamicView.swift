@@ -11,8 +11,10 @@ struct MobileDynamicView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            feedTypeBar
-            Divider().opacity(0.5)
+            if model.hasAccount {
+                feedTypeBar
+                Divider().opacity(0.5)
+            }
             feed
         }
         .background(AppTheme.background(scheme))
@@ -39,23 +41,17 @@ struct MobileDynamicView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Text("动态")
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(AppTheme.text(scheme))
             Spacer()
-            Button {
-                Task { await model.loadDynamicFeed(reset: true) }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
+            if model.hasAccount {
+                MobileRefreshButton(disabled: model.isLoadingDynamic) {
+                    Task { await model.loadDynamicFeed(reset: true) }
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(model.isLoadingDynamic || !model.hasAccount)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
         .padding(.bottom, 10)
     }
 
@@ -69,17 +65,36 @@ struct MobileDynamicView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
         .padding(.bottom, 8)
     }
 
     @ViewBuilder
     private var feed: some View {
+        if !model.hasAccount {
+            GeometryReader { geo in
+                ScrollView {
+                    MobileLoginGate(
+                        icon: "bolt.horizontal.circle",
+                        title: "登录后查看关注动态",
+                        message: "关注的人发新视频会出现在这里"
+                    )
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                }
+                .scrollIndicators(.hidden)
+                .refreshable {
+                    await model.loadDynamicFeed(reset: true)
+                }
+            }
+        } else {
+            loggedInFeed
+        }
+    }
+
+    private var loggedInFeed: some View {
         ScrollView {
-            if !model.hasAccount {
-                loginState
-            } else if model.isLoadingDynamic && model.dynamicCards.isEmpty {
+            if model.isLoadingDynamic && model.dynamicCards.isEmpty {
                 VStack(spacing: 12) {
                     ForEach(0..<4, id: \.self) { _ in
                         MobileDynamicSkeleton()
@@ -135,30 +150,6 @@ struct MobileDynamicView: View {
         .refreshable {
             await model.loadDynamicFeed(reset: true)
         }
-    }
-
-    private var loginState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "bolt.horizontal.circle")
-                .font(.system(size: 36, weight: .light))
-                .foregroundStyle(AppTheme.tertiary(scheme))
-            Text("登录后查看关注动态")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Button {
-                model.presentLogin()
-            } label: {
-                Text("登录")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.selectedText(scheme))
-                    .padding(.horizontal, 24)
-                    .frame(height: 36)
-                    .background(AppTheme.selected(scheme), in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 90)
     }
 }
 
@@ -667,7 +658,7 @@ struct MobileDynamicDetailView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("动态")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .safeAreaInset(edge: .bottom) {
             composer
         }

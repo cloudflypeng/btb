@@ -33,7 +33,7 @@ struct MobileSearchView: View {
         }
         .background(AppTheme.background(scheme))
         .toolbar(.hidden, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task {
             await model.loadSearchHotWords()
         }
@@ -60,23 +60,21 @@ struct MobileSearchView: View {
         @Bindable var model = model
 
         return HStack(spacing: 8) {
-            Button {
+            MobileBackButton {
                 dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .frame(width: 30, height: 40)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
+                    .foregroundStyle(AppTheme.placeholder(scheme))
 
-                TextField("搜索视频、UP 主", text: $model.searchTerm)
+                TextField(
+                    "",
+                    text: $model.searchTerm,
+                    prompt: Text("搜索视频、UP 主、番剧")
+                        .foregroundStyle(AppTheme.placeholder(scheme))
+                )
                     .font(.system(size: 15))
                     .foregroundStyle(AppTheme.text(scheme))
                     .submitLabel(.search)
@@ -93,7 +91,7 @@ struct MobileSearchView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 15))
-                            .foregroundStyle(AppTheme.tertiary(scheme))
+                            .foregroundStyle(AppTheme.placeholder(scheme))
                     }
                     .buttonStyle(.plain)
                 }
@@ -107,16 +105,18 @@ struct MobileSearchView: View {
                 Task { await model.submitSearch() }
             } label: {
                 Text("搜索")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(model.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? AppTheme.tertiary(scheme)
-                        : AppTheme.brand)
+                        ? Color(hex: 0x8A8A8A)
+                        : AppTheme.brandText(scheme))
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(model.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 14)
+        .padding(.leading, 12)
+        .padding(.trailing, 16)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }

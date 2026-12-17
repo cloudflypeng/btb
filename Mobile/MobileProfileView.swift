@@ -5,46 +5,53 @@ struct MobileProfileView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
 
-                if let profile = model.profile {
-                    accountHeader(profile)
-                    if let error = model.profileError {
-                        MobileErrorBanner(text: error) {
-                            Task { await model.refreshProfile() }
+            if !model.hasAccount && model.profile == nil && !model.isProfileLoading {
+                loggedOut
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if let profile = model.profile {
+                            accountHeader(profile)
+                            if let error = model.profileError {
+                                MobileErrorBanner(text: error) {
+                                    Task { await model.refreshProfile() }
+                                }
+                            }
+                            uploadsShelf
+                            historyShelf
+                            librarySection
+                        } else if model.isProfileLoading {
+                            ProgressView("正在加载个人主页…")
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 80)
+                        } else if model.hasAccount {
+                            loadFailed
                         }
                     }
-                    uploadsShelf
-                    historyShelf
-                    librarySection
-                } else if model.isProfileLoading {
-                    ProgressView("正在加载个人主页…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
-                } else if model.hasAccount {
-                    loadFailed
-                } else {
-                    loggedOut
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                }
+                .scrollIndicators(.hidden)
+                .refreshable {
+                    await model.refreshProfile()
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
         }
-        .scrollIndicators(.hidden)
         .background(AppTheme.background(scheme))
         .toolbar(.hidden, for: .navigationBar)
-        .refreshable {
-            await model.refreshProfile()
-        }
     }
 
     private var header: some View {
         HStack {
             Text("我的")
-                .font(.system(size: 26, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(AppTheme.text(scheme))
             Spacer()
             if model.hasAccount || model.profile != nil {
@@ -282,38 +289,31 @@ struct MobileProfileView: View {
     }
 
     private var loggedOut: some View {
-        VStack(spacing: 14) {
-            AppMark(size: 58)
-            Text("登录后查看个人主页")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Text("同步你的投稿、收藏、关注与观看记录")
-                .font(.system(size: 12.5))
-                .foregroundStyle(AppTheme.secondary(scheme))
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 12) {
+                    MobileLoginGate(
+                        icon: "person.crop.circle",
+                        title: "登录后查看个人主页",
+                        message: "同步你的投稿、收藏、关注与观看记录",
+                        showsAppMark: true
+                    )
 
-            if let error = model.profileError {
-                Text(error)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
+                    if let error = model.profileError {
+                        Text(error)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-
-            Button {
-                model.presentLogin()
-            } label: {
-                Text("登录")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 26)
-                    .frame(height: 42)
-                    .background(AppTheme.brand, in: Capsule())
+            .scrollIndicators(.hidden)
+            .refreshable {
+                await model.refreshProfile()
             }
-            .buttonStyle(.plain)
-            .padding(.top, 6)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 70)
     }
 }
 

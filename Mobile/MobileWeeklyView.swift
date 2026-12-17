@@ -3,6 +3,7 @@ import SwiftUI
 struct MobileWeeklyView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -16,35 +17,23 @@ struct MobileWeeklyView: View {
             content
         }
         .background(AppTheme.background(scheme))
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesMobileTabBar()
         .task {
             await model.loadWeeklySeries()
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("每周必看")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Spacer()
-            Button {
+        MobilePushedHeader(
+            title: "每周必看",
+            subtitle: nil,
+            onBack: { dismiss() }
+        ) {
+            MobileRefreshButton(disabled: model.isLoadingWeeklySeries) {
                 Task { await model.loadWeeklySeries(force: true) }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(model.isLoadingWeeklySeries)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
     }
 
     @ViewBuilder

@@ -71,7 +71,7 @@ struct MobileFollowersView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("我的粉丝")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task {
             await model.loadFollowers()
         }

@@ -16,8 +16,7 @@ enum BtbNoticeKind {
     var tint: Color {
         switch self {
         case .info: return AppTheme.accent
-        case .warning: return .orange
-        case .error: return .red
+        case .warning, .error: return AppTheme.brand
         }
     }
 }
@@ -43,18 +42,27 @@ struct BtbNoticeBanner: View {
                 .textSelection(.enabled)
             Spacer(minLength: 8)
             if let retry, let retryTitle {
-                Button(retryTitle, action: retry)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.brand)
-                    .buttonStyle(.plain)
+                Button(action: retry) {
+                    Text(retryTitle)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AppTheme.brandText(scheme))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -8)
             }
             if let onDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(AppTheme.tertiary(scheme))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.vertical, -8)
+                .padding(.trailing, -10)
             }
         }
         .padding(.horizontal, 14)

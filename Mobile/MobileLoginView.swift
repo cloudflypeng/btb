@@ -36,6 +36,10 @@ struct MobileLoginView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    private static let userAgreementURL = URL(string: "https://www.bilibili.com/protocal/licence.html")!
+    private static let privacyPolicyURL = URL(string: "https://www.bilibili.com/blackboard/privacy-pc.html")!
 
     @State private var mode: LoginMode = .phone
     @State private var isAddingAccount = false
@@ -82,7 +86,7 @@ struct MobileLoginView: View {
                                 Text("添加账号")
                             }
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AppTheme.brand)
+                            .foregroundStyle(AppTheme.brandText(scheme))
                         }
                         .buttonStyle(.plain)
                     }
@@ -91,12 +95,24 @@ struct MobileLoginView: View {
             }
             .scrollIndicators(.hidden)
             .background(AppTheme.background(scheme))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                termsRow
+                    .padding(.top, 8)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
+                    .background(AppTheme.background(scheme).ignoresSafeArea(edges: .bottom))
+            }
             .navigationTitle("账号")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") {
-                        dismiss()
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        doneButton
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        doneButton
                     }
                 }
             }
@@ -124,6 +140,19 @@ struct MobileLoginView: View {
                 }
             }
         }
+    }
+
+    private var doneButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Text("完成")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(AppTheme.text(scheme))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var captchaPresented: Binding<Bool> {
@@ -156,69 +185,16 @@ struct MobileLoginView: View {
 
     private var phoneSection: some View {
         @Bindable var model = model
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("手机号登录")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Text("未注册的手机号将自动创建账号")
-                .font(.system(size: 12))
-                .foregroundStyle(AppTheme.secondary(scheme))
-
-            HStack(spacing: 10) {
-                Text("+86")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .frame(width: 52, height: 48)
-                    .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                TextField("手机号", text: Binding(
-                    get: { model.smsPhone },
-                    set: { model.smsPhone = String($0.filter(\.isNumber).prefix(11)) }
-                ))
-                .keyboardType(.phonePad)
-                .textContentType(.telephoneNumber)
-                .font(.system(size: 16))
-                .foregroundStyle(AppTheme.text(scheme))
-                .padding(.horizontal, 14)
-                .frame(height: 48)
-                .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .focused($focusedField, equals: .phone)
-            }
-
-            HStack(spacing: 10) {
-                TextField("短信验证码", text: Binding(
-                    get: { model.smsCode },
-                    set: { model.smsCode = String($0.filter(\.isNumber).prefix(8)) }
-                ))
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .font(.system(size: 16))
-                .foregroundStyle(AppTheme.text(scheme))
-                .padding(.horizontal, 14)
-                .frame(height: 48)
-                .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .focused($focusedField, equals: .code)
-
-                Button {
-                    focusedField = .code
-                    Task { await model.sendSMSCode() }
-                } label: {
-                    Group {
-                        if model.isSendingSMS {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(sendCodeTitle)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                    }
-                    .foregroundStyle(canSendCode ? AppTheme.text(scheme) : AppTheme.tertiary(scheme))
-                    .frame(width: 104, height: 48)
-                    .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 12) {
+                    phoneInputRow
+                    codeInputRow
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSendCode)
+
+                Text("未注册的手机号将自动创建账号")
+                    .font(.system(size: 13))
+                    .foregroundStyle(AppTheme.secondary(scheme))
             }
 
             if let error = model.smsError {
@@ -236,25 +212,118 @@ struct MobileLoginView: View {
                     if model.isLoggingInSMS {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(.white)
+                            .tint(smsFormReady ? Color.white : Color(hex: 0x8A8A8A))
                     }
                     Text("登录")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                 }
-                .foregroundStyle(smsFormReady ? Color.white : AppTheme.tertiary(scheme))
+                .foregroundStyle(smsFormReady ? Color.white : Color(hex: 0x8A8A8A))
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(smsFormReady ? AppTheme.brand : AppTheme.chip(scheme), in: Capsule())
+                .background(smsFormReady ? AppTheme.brand : AppTheme.surface(scheme), in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .disabled(!canLogin)
-
-            Text("登录代表同意哔哩哔哩的用户协议与隐私政策")
-                .font(.system(size: 11))
-                .foregroundStyle(AppTheme.tertiary(scheme))
-                .frame(maxWidth: .infinity)
-                .padding(.top, 2)
+            .padding(.horizontal, 6) // 18pt panel inset + 6pt = 24pt screen margin
         }
+    }
+
+    private var phoneInputRow: some View {
+        @Bindable var model = model
+        return HStack(spacing: 0) {
+            Text("+86")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(AppTheme.text(scheme))
+                .frame(width: 64, height: 48)
+
+            Rectangle()
+                .fill(Color(hex: 0xE5E5E5))
+                .frame(width: 1, height: 24)
+
+            TextField("", text: Binding(
+                get: { model.smsPhone },
+                set: { model.smsPhone = String($0.filter(\.isNumber).prefix(11)) }
+            ), prompt: Text("手机号").foregroundStyle(Color(hex: 0x666666)))
+            .keyboardType(.phonePad)
+            .textContentType(.telephoneNumber)
+            .font(.system(size: 15))
+            .foregroundStyle(AppTheme.text(scheme))
+            .padding(.horizontal, 14)
+            .frame(height: 48)
+            .focused($focusedField, equals: .phone)
+        }
+        .frame(height: 48)
+        .background(AppTheme.surface(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var codeInputRow: some View {
+        @Bindable var model = model
+        return HStack(spacing: 0) {
+            TextField("", text: Binding(
+                get: { model.smsCode },
+                set: { model.smsCode = String($0.filter(\.isNumber).prefix(8)) }
+            ), prompt: Text("验证码").foregroundStyle(Color(hex: 0x666666)))
+            .keyboardType(.numberPad)
+            .textContentType(.oneTimeCode)
+            .font(.system(size: 15))
+            .foregroundStyle(AppTheme.text(scheme))
+            .padding(.leading, 14)
+            .frame(height: 48)
+            .focused($focusedField, equals: .code)
+
+            Button {
+                focusedField = .code
+                Task { await model.sendSMSCode() }
+            } label: {
+                Group {
+                    if model.isSendingSMS {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(sendCodeTitle)
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .foregroundStyle(canSendCode ? AppTheme.brandText(scheme) : Color(hex: 0x8A8A8A))
+                .padding(.leading, 8)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSendCode)
+            .padding(.trailing, 14)
+        }
+        .frame(height: 48)
+        .background(AppTheme.surface(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var termsRow: some View {
+        HStack(spacing: 0) {
+            Text("登录代表同意哔哩哔哩的")
+                .foregroundStyle(AppTheme.secondary(scheme))
+            Button {
+                openURL(Self.userAgreementURL)
+            } label: {
+                Text("用户协议")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.brandText(scheme))
+            }
+            .buttonStyle(.plain)
+            Text("与")
+                .foregroundStyle(AppTheme.secondary(scheme))
+            Button {
+                openURL(Self.privacyPolicyURL)
+            } label: {
+                Text("隐私政策")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.brandText(scheme))
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.system(size: 13))
+        .multilineTextAlignment(.center)
     }
 
     private var sendCodeTitle: String {
@@ -328,7 +397,7 @@ struct MobileLoginView: View {
     private var qrSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(model.accounts.isEmpty ? "扫码登录" : "扫码添加账号")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(AppTheme.text(scheme))
             Text("使用哔哩哔哩手机客户端扫描二维码")
                 .font(.system(size: 12))
@@ -336,6 +405,19 @@ struct MobileLoginView: View {
 
             qrContent
         }
+    }
+
+    private var refreshQRButton: some View {
+        Button {
+            Task { await model.beginQRLogin() }
+        } label: {
+            Text("刷新二维码")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(AppTheme.brandText(scheme))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -351,11 +433,7 @@ struct MobileLoginView: View {
                     .font(.system(size: 52))
                     .foregroundStyle(.secondary)
                 Text("二维码已过期")
-                Button("刷新二维码") {
-                    Task { await model.beginQRLogin() }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(AppTheme.brand)
+                refreshQRButton
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 30)
@@ -380,16 +458,13 @@ struct MobileLoginView: View {
             if let qr = model.qrPayload {
                 VStack(spacing: 12) {
                     QRCodeView(text: qr.url)
-                        .frame(width: 210, height: 210)
+                        .frame(width: 240, height: 240)
                         .padding(12)
                         .background(.white, in: RoundedRectangle(cornerRadius: 12))
 
                     status
 
-                    Button("刷新二维码") {
-                        Task { await model.beginQRLogin() }
-                    }
-                    .font(.system(size: 12.5))
+                    refreshQRButton
                 }
                 .frame(maxWidth: .infinity)
             } else {
@@ -408,15 +483,15 @@ struct MobileLoginView: View {
                 ProgressView().controlSize(.small)
                 Text("等待扫码")
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: 15))
             .foregroundStyle(AppTheme.secondary(scheme))
         case .scanned:
             Label("已扫码，请在手机上确认", systemImage: "checkmark.circle.fill")
-                .font(.system(size: 12.5))
+                .font(.system(size: 15))
                 .foregroundStyle(.green)
         case .success:
             Label("登录成功", systemImage: "checkmark.circle.fill")
-                .font(.system(size: 12.5))
+                .font(.system(size: 15))
                 .foregroundStyle(.green)
         default:
             EmptyView()

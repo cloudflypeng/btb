@@ -3,35 +3,20 @@ import SwiftUI
 struct MobileLoginPrompt: View {
     let title: String
     let message: String
-    @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 46, weight: .light))
-                .foregroundStyle(AppTheme.brand)
-            Text(title)
-                .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Text(message)
-                .font(.system(size: 12.5))
-                .foregroundStyle(AppTheme.secondary(scheme))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 30)
-            Button {
-                model.presentLogin()
-            } label: {
-                Text("登录")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 24)
-                    .frame(height: 42)
-                    .background(AppTheme.brand, in: Capsule())
+        GeometryReader { geo in
+            ScrollView {
+                MobileLoginGate(
+                    icon: "person.crop.circle",
+                    title: title,
+                    message: message
+                )
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            .buttonStyle(.plain)
+            .scrollIndicators(.hidden)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppTheme.background(scheme))
     }
 }
@@ -84,7 +69,7 @@ struct MobileUploadsView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("我的投稿")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task {
             if model.hasAccount {
                 await model.loadMyUploads()
@@ -305,7 +290,7 @@ struct MobileWatchLaterView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("稍后再看")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .toolbar {
             if model.hasAccount && !model.laterVideos.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -415,7 +400,7 @@ struct MobilePlaylistsView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("收藏与播放列表")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .toolbar {
             if model.hasAccount {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -683,7 +668,7 @@ struct MobileFolderView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle(currentFolder.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !model.folderVideos.isEmpty {
@@ -977,7 +962,7 @@ struct MobileFollowingView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("我的关注")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task {
             await model.loadFollowTags()
             await model.loadFollowing()
@@ -1160,7 +1145,7 @@ struct MobileUPView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task(id: route.mid) {
             model.openUP(mid: route.mid, name: route.name, avatarURL: route.avatarURL)
             await model.loadUP(mid: route.mid)

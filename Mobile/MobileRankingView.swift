@@ -3,6 +3,7 @@ import SwiftUI
 struct MobileRankingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,40 +12,23 @@ struct MobileRankingView: View {
             content
         }
         .background(AppTheme.background(scheme))
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesMobileTabBar()
         .task {
             await model.loadDiscoverRanking()
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("排行榜")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            if !model.discoverRanking.isEmpty {
-                Text("\(model.discoverRanking.count) 个视频")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-            }
-            Spacer()
-            Button {
+        MobilePushedHeader(
+            title: "排行榜",
+            subtitle: model.discoverRanking.isEmpty ? nil : "\(model.discoverRanking.count) 个视频",
+            onBack: { dismiss() }
+        ) {
+            MobileRefreshButton(disabled: model.isLoadingDiscoverRanking) {
                 Task { await model.loadDiscoverRanking(force: true) }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(model.isLoadingDiscoverRanking)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
     }
 
     @ViewBuilder

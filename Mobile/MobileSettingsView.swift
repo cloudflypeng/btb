@@ -43,7 +43,7 @@ struct MobileSettingsView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task {
             await model.applyDownloadConfig()
         }

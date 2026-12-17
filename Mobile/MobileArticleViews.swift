@@ -22,7 +22,7 @@ struct MobileArticleRankView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .navigationDestination(item: $selected) { route in
             MobileArticleView(articleID: route.articleID)
         }
@@ -42,21 +42,14 @@ struct MobileArticleRankView: View {
                     .foregroundStyle(AppTheme.secondary(scheme))
             }
             Spacer()
-            Button {
+            MobileRefreshButton(disabled: model.isLoadingArticleRank) {
                 Task { await model.loadArticleRank(force: true) }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(model.isLoadingArticleRank)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
@@ -210,7 +203,7 @@ struct MobileArticleView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("专栏")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .task {
             if model.activeArticleID != articleID {
                 model.openArticle(id: articleID)

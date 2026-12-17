@@ -90,18 +90,20 @@ private struct HomeBars: View {
                     model.presentLogin()
                 } label: {
                     Text("登录")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AppTheme.text(scheme))
                         .padding(.horizontal, 14)
                         .frame(height: 32)
-                        .background(AppTheme.chip(scheme), in: Capsule())
+                        .background(AppTheme.surface(scheme), in: Capsule())
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 4)
         // Double tap the logo for "back to the top".
         .onTapGesture(count: 2) { onTop() }
     }

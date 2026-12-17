@@ -18,8 +18,10 @@ struct MobileMessageView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            tabBar
-            Divider().opacity(0.5)
+            if model.hasAccount {
+                tabBar
+                Divider().opacity(0.5)
+            }
             content
         }
         .background(AppTheme.background(scheme))
@@ -35,7 +37,7 @@ struct MobileMessageView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Text("消息")
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(AppTheme.text(scheme))
             if let unread = model.messageUnread?.total, unread > 0 {
                 Text("\(unread) 条未读")
@@ -43,20 +45,14 @@ struct MobileMessageView: View {
                     .foregroundStyle(AppTheme.brand)
             }
             Spacer()
-            Button {
-                Task { await model.refreshMessages() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
+            if model.hasAccount {
+                MobileRefreshButton {
+                    Task { await model.refreshMessages() }
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!model.hasAccount)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
         .padding(.bottom, 10)
     }
 
@@ -75,17 +71,30 @@ struct MobileMessageView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
         .padding(.bottom, 9)
     }
 
     @ViewBuilder
     private var content: some View {
-        ScrollView {
-            if !model.hasAccount {
-                loginState
-            } else {
+        if !model.hasAccount {
+            GeometryReader { geo in
+                ScrollView {
+                    MobileLoginGate(
+                        icon: "bell",
+                        title: "登录后查看消息",
+                        message: "回复、@、点赞和系统通知都会显示在这里"
+                    )
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                }
+                .scrollIndicators(.hidden)
+                .refreshable {
+                    await model.refreshMessages()
+                }
+            }
+        } else {
+            ScrollView {
                 VStack(spacing: 0) {
                     switch model.messageTab {
                     case .replies:
@@ -102,33 +111,10 @@ struct MobileMessageView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 20)
             }
-        }
-        .scrollIndicators(.hidden)
-        .refreshable {
-            await model.refreshMessages()
-        }
-    }
-
-    private var loginState: some View {
-        VStack(spacing: 14) {
-            MobileEmptyState(
-                icon: "person.crop.circle.badge.plus",
-                title: "登录后查看消息",
-                message: "回复、@、点赞和系统通知都会显示在这里"
-            )
-
-            Button {
-                model.presentLogin()
-            } label: {
-                Text("登录")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 26)
-                    .frame(height: 42)
-                    .background(AppTheme.brand, in: Capsule())
+            .scrollIndicators(.hidden)
+            .refreshable {
+                await model.refreshMessages()
             }
-            .buttonStyle(.plain)
-            .padding(.bottom, 70)
         }
     }
 

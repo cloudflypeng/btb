@@ -22,7 +22,7 @@ struct MobileLiveListView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .navigationDestination(item: $selectedRoom) { room in
             MobileLiveRoomView(room: room)
         }
@@ -49,21 +49,14 @@ struct MobileLiveListView: View {
                 }
             }
             Spacer()
-            Button {
+            MobileRefreshButton(disabled: model.isLoadingLive || !model.hasAccount) {
                 Task { await model.loadLiveFeed(reset: true) }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .frame(width: 32, height: 32)
-                    .background(AppTheme.chip(scheme), in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(model.isLoadingLive || !model.hasAccount)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
     }
 
     private var filterBar: some View {
@@ -123,25 +116,11 @@ struct MobileLiveListView: View {
     }
 
     private var loginState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 36, weight: .light))
-                .foregroundStyle(AppTheme.tertiary(scheme))
-            Text("登录后查看关注的直播")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Button {
-                model.presentLogin()
-            } label: {
-                Text("登录")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.selectedText(scheme))
-                    .padding(.horizontal, 24)
-                    .frame(height: 36)
-                    .background(AppTheme.selected(scheme), in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
+        MobileLoginGate(
+            icon: "dot.radiowaves.left.and.right",
+            title: "登录后查看关注的直播",
+            message: "关注的主播开播后会出现在这里"
+        )
         .frame(maxWidth: .infinity)
         .padding(.top, 90)
     }
@@ -258,7 +237,7 @@ struct MobileLiveRoomView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .onAppear {
             guard model.activeLiveRoom?.roomID != room.roomID else { return }
             model.openLiveRoom(room)

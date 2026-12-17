@@ -143,8 +143,10 @@ struct MobilePlayerView: View {
                 }
                 Divider()
                 commentsSection
-                Divider()
-                relatedSection
+                if model.hasAccount {
+                    Divider()
+                    relatedSection
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -268,11 +270,18 @@ struct MobilePlayerView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)
             } else if model.comments.isEmpty {
-                Text(model.hasAccount ? "还没有评论" : "登录后查看评论")
-                    .font(.system(size: 13))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
+                if model.hasAccount {
+                    Text("还没有评论")
+                        .font(.system(size: 13))
+                        .foregroundStyle(AppTheme.tertiary(scheme))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                } else {
+                    // B1-8: logged-out empty state is a tappable 44pt row.
+                    loginPrompt("后查看评论") {
+                        model.presentLogin()
+                    }
+                }
             } else {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(isCommentsExpanded ? model.comments : Array(model.comments.prefix(3))) { comment in
@@ -287,32 +296,27 @@ struct MobilePlayerView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Text("展开更多评论")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 15, weight: .semibold))
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 10, weight: .semibold))
                             }
                             .foregroundStyle(AppTheme.text(scheme))
                             .frame(maxWidth: .infinity)
-                            .frame(height: 40)
+                            .frame(height: 44)
                             .background(
                                 AppTheme.chip(scheme),
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                             )
                         }
                         .buttonStyle(.plain)
                     } else {
                         if !model.hasAccount, model.comments.count < model.commentTotal {
-                            Button {
+                            // B1-8: flat 15pt text button, 8pt under the last comment
+                            // (the list's 18pt spacing minus 10pt).
+                            loginPrompt("查看更多评论") {
                                 model.presentLogin()
-                            } label: {
-                                Text("登录查看更多评论")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(AppTheme.brand)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 42)
-                                    .background(AppTheme.chip(scheme), in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .padding(.top, -10)
                         } else if model.hasAccount, model.comments.count < model.commentTotal {
                             InfiniteScrollFooter(
                                 isLoading: model.isLoadingComments,
@@ -351,17 +355,43 @@ struct MobilePlayerView: View {
         }
     }
 
-    private var relatedSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("接着看")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
+    /// B1-8: flat 15pt login prompt — "登录" in brand red, the rest secondary.
+    private func loginPrompt(_ suffix: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                Text("登录")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AppTheme.brandText(scheme))
+                Text(suffix)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppTheme.secondary(scheme))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
-            if model.isLoadingRelated && model.relatedVideos.isEmpty {
+    // B1-9: the whole "接着看" block only exists for a signed-in account.
+    // Logged out it renders nothing; logged in with no results it's one line.
+    @ViewBuilder
+    private var relatedSection: some View {
+        if model.isLoadingRelated && model.relatedVideos.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                relatedHeader
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-            } else {
+            }
+        } else if model.relatedVideos.isEmpty {
+            Text("暂无推荐")
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.secondary(scheme))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                relatedHeader
                 LazyVStack(spacing: 14) {
                     ForEach(model.relatedVideos) { related in
                         MobileVideoLink(video: related) {
@@ -371,6 +401,12 @@ struct MobilePlayerView: View {
                 }
             }
         }
+    }
+
+    private var relatedHeader: some View {
+        Text("接着看")
+            .font(.system(size: 17, weight: .bold))
+            .foregroundStyle(AppTheme.text(scheme))
     }
 }
 
@@ -680,6 +716,20 @@ struct MobilePlayerCanvas: View {
                 centerControls
                     .transition(.opacity)
 
+                // B1-10: 56pt bottom scrim under the time / icon row, hiding
+                // with the controls. Hit testing passes through to the picture.
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    LinearGradient(
+                        colors: [Color.black.opacity(0), Color.black.opacity(0.45)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 56)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+
                 controls
             }
 
@@ -769,13 +819,14 @@ struct MobilePlayerCanvas: View {
             HStack(spacing: isFullscreen ? 14 : 9) {
                 Text(MobileFormat.seconds(playback.isScrubbing ? playback.scrubTime : playback.currentTime))
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(Color.white)
                     .frame(width: 42, alignment: .trailing)
 
-                Text(MobileFormat.seconds(playback.duration))
+                Text("/ \(MobileFormat.seconds(playback.duration))")
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.62))
-                    .frame(width: 42, alignment: .leading)
+                    .foregroundStyle(Color.white.opacity(0.7))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 Spacer(minLength: 0)
 
@@ -789,7 +840,7 @@ struct MobilePlayerCanvas: View {
                 } label: {
                     Image(systemName: "text.bubble")
                         .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(Color.white)
                         .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
                 }
                 .buttonStyle(.plain)
@@ -802,7 +853,7 @@ struct MobilePlayerCanvas: View {
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(Color.white)
                         .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
                 }
                 .buttonStyle(.plain)
@@ -815,7 +866,7 @@ struct MobilePlayerCanvas: View {
                     } label: {
                         Image(systemName: "pip.enter")
                             .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(Color.white)
                             .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
                     }
                     .buttonStyle(.plain)
@@ -828,7 +879,7 @@ struct MobilePlayerCanvas: View {
                 } label: {
                     Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(Color.white)
                         .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
                 }
                 .buttonStyle(.plain)
@@ -837,13 +888,6 @@ struct MobilePlayerCanvas: View {
             .padding(.horizontal, isFullscreen ? 24 : 12)
             .padding(.bottom, isFullscreen ? 22 : 6)
             .frame(height: isFullscreen ? 64 : 46)
-            .background(
-                LinearGradient(
-                    colors: [.black.opacity(0), .black.opacity(0.62)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
             // The bar is a control surface: a tap on it (or on the space
             // between its buttons) keeps the controls up instead of falling
             // through to the picture's play/pause tap.

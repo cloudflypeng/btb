@@ -65,7 +65,7 @@ struct MobileDownloadView: View {
         .background(AppTheme.background(scheme))
         .navigationTitle("下载")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesMobileTabBar()
         .refreshable {
             await model.loadDownloads(force: true)
         }
