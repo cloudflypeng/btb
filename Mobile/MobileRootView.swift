@@ -18,6 +18,7 @@ struct MobileRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @State private var router = MobileRouter()
+    @State private var keyboardVisible = false
     @Namespace private var playerTransition
 #if DEBUG
     @State private var didOpenDebugVideo = false
@@ -83,7 +84,7 @@ struct MobileRootView: View {
             MobileTabBar(
                 selection: router.selectedTab,
                 badge: model.messageUnread?.total ?? 0,
-                hidden: router.tabBarHidden
+                hidden: router.tabBarHidden || keyboardVisible
             ) { tab in
                 if tab == router.selectedTab {
                     router.retapToken += 1
@@ -95,6 +96,15 @@ struct MobileRootView: View {
         }
         .tint(AppTheme.text(scheme))
         .background(AppTheme.background(scheme))
+        // The bar is an ordinary view at the bottom of the ZStack, so the
+        // keyboard would lift it into the middle of the page. Tuck it away
+        // while a keyboard is up; it slides back when the keyboard leaves.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
         .environment(router)
         .environment(\.playerTransitionNamespace, playerTransition)
         .overlay(alignment: .bottom) {

@@ -58,10 +58,7 @@ struct MobileWeeklyView: View {
                 }
 
                 if model.isLoadingWeeklySeries && model.weeklySeries.isEmpty {
-                    ProgressView()
-                        .tint(AppTheme.brand)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
+                    MobileWeeklySkeleton(columns: columns)
                 } else if model.weeklySeries.isEmpty {
                     if model.weeklySeriesError == nil {
                         MobileEmptyState(
@@ -167,6 +164,48 @@ struct MobileWeeklyView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// First-screen placeholder for 每周必看: mirrors the issue pills, the issue
+/// header card and the 2-column grid so the swap to real content never jumps.
+private struct MobileWeeklySkeleton: View {
+    let columns: [GridItem]
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                SkeletonCapsule(width: 64, height: 32)
+                SkeletonCapsule(width: 64, height: 32)
+                SkeletonCapsule(width: 64, height: 32)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBar(width: 120, height: 16)
+                SkeletonBar(height: 12)
+                SkeletonBar(width: 200, height: 12)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(0..<4, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Rectangle()
+                            .fill(AppTheme.surface(scheme))
+                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        SkeletonBar(height: 13)
+                        SkeletonBar(width: 90, height: 13)
+                        SkeletonBar(width: 120, height: 11)
+                    }
+                }
+            }
+        }
+        .skeletonPulse()
     }
 }
 
