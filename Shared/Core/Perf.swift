@@ -57,14 +57,15 @@ enum Perf {
     }
 }
 
-#if DEBUG
 /// Debug-only line to stdout, flushed immediately for device log capture.
 /// Also mirrored through `NSLog` so `simctl log stream` sees it on the simulator.
+/// No-op in Release builds.
 @inline(__always)
 func btbDebugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
     let text = message()
     print(text)
     fflush(stdout)
     NSLog("%@", text)
+    #endif
 }
-#endif
