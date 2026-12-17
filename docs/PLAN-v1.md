@@ -249,3 +249,12 @@ iOS 模拟器同路径：tap → 首帧 621ms（流走网络）/ 426ms 级（解
 | 1 | ✅ | **任意情况只播一个视频流**：新增 `Mobile/MobilePlaybackFocus.swift`，全 App 只有一处「播放名额」。播放页（`MobilePlaybackController`）、长按预览（`PreviewPlayback`）、直播间、番剧页在真正 `play()` 之前先 claim；后来者会让前一个暂停（预览直接结束并释放 stream session），前一个离场时把名额交还并自动恢复播放。`MobileRouter.open/play` 现在会先关掉任何画中画悬浮窗（以前只关同一个 bvid 的），切换视频时旧播放器不再和新播放器短暂重叠出声。模拟器实测：长按 UP 主页卡片 → 日志 `focus: suspended MobilePlaybackController` → `focus: PreviewPlayback now playing`，松手后 `focus: release PreviewPlayback`，主视频继续 |
 | 2 | ✅ | **bbcore 常驻保活**：`Shared/AppModel/AppModel+CoreHealth.swift` 每 15 秒 `core.ping`（5s 超时，后台挂起时跳过），无响应就在原地 stop + start 重启核心，重启后重新 ping、刷新 capabilities、重下发 `download.config` 与下载列表，并弹「核心服务已重新连接」。并发调用共享同一次重启 |
 | 3 | ✅ | **播放失败 → 重启核心再试一次**：`player.resolve`/`stream.start` 报连接类错误、`AVPlayerItem` 直接 `.failed`、或 25 秒首帧超时，都会触发一次核心重启再 `prepare()`；每个视频只试一次，避免死链无限重启。直播/番剧同理（每个房间/剧集一次）。核心重启后广播 `.btbCoreRecovered`，播放中的页面据此重新解析流地址：播放页从当前秒数续播（保持暂停/播放状态），直播重新 `live.play`，番剧重新 `playAnime`。20 秒内刚重启过且 ping 正常时不再重复重启。模拟器实测：`BTB_CORE_DIE_AFTER=10` 杀掉核心 → `core: recovering (watchdog)` → `core: recovered` → 播放页自动换新网关 URL 并继续播放 |
+
+### 第 4.8 阶段 0.1.6 交互与 UI 优化：契约待定项定稿（2026-12-17）
+
+T sunami 对两项「代码与文档不一致」拍板：
+
+| # | 状态 | 结果 |
+|---|---|---|
+| 1 | 待改代码 | **播放器双击**：按文档改为左侧 1/3 快退 10 秒、右侧 1/3 快进 10 秒、中间播放/暂停；操作后沿用现有 0.7s 浮层反馈与轻震动（`docs/UI-COMPONENTS.md` I05）。现状 D1 的「双击任意位置暂停」作废 |
+| 2 | ✅（仅文档） | **控制层自动隐藏**：保持现在的 1.6 秒，文档从 3.5 秒改为 1.6 秒（`docs/UI-COMPONENTS.md` C11、I05），代码不动 |
