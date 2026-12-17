@@ -167,6 +167,7 @@ struct MobileDynamicCardView: View {
     var isDetail = false
     var edgeToEdge = false
     var onOpen: (() -> Void)?
+    var onComment: (() -> Void)?
     var onOpenUP: ((DynamicAuthor) -> Void)?
     var onOpenPGC: ((Int64) -> Void)?
     var onOpenLive: ((DynamicLiveAttachment) -> Void)?
@@ -531,16 +532,29 @@ struct MobileDynamicCardView: View {
             }
             .buttonStyle(.plain)
 
-            Label(
-                card.commentCount > 0 ? MobileFormat.count(card.commentCount) : "评论",
-                systemImage: "text.bubble"
-            )
-            .foregroundStyle(AppTheme.secondary(scheme))
-
-            if card.forwardCount > 0 {
-                Label(MobileFormat.count(card.forwardCount), systemImage: "arrowshape.turn.up.right")
-                    .foregroundStyle(AppTheme.secondary(scheme))
+            Button {
+                if let onComment {
+                    onComment()
+                } else {
+                    onOpen?()
+                }
+            } label: {
+                Label(
+                    card.commentCount > 0 ? MobileFormat.count(card.commentCount) : "评论",
+                    systemImage: "text.bubble"
+                )
+                .foregroundStyle(AppTheme.secondary(scheme))
             }
+            .buttonStyle(.plain)
+
+            ShareLink(item: webURL) {
+                Label(
+                    card.forwardCount > 0 ? MobileFormat.count(card.forwardCount) : "转发",
+                    systemImage: "arrowshape.turn.up.right"
+                )
+                .foregroundStyle(AppTheme.secondary(scheme))
+            }
+            .buttonStyle(.plain)
 
             Spacer(minLength: 0)
         }
@@ -611,11 +625,17 @@ struct MobileDynamicDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 MobileDynamicCardView(
                     card: liveCard,
                     isDetail: true,
+                    onComment: {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo("dynamic-comments", anchor: .top)
+                        }
+                    },
                     onOpenUP: { author in
                         guard let mid = author.mid else { return }
                         selectedUP = MobileUPRoute(mid: mid, name: author.name, avatarURL: author.avatarURL)
@@ -637,9 +657,11 @@ struct MobileDynamicDetailView: View {
                 )
 
                 comments
+                    .id("dynamic-comments")
             }
             .padding(14)
             .padding(.bottom, 70)
+        }
         }
         .scrollIndicators(.hidden)
         .background(AppTheme.background(scheme))

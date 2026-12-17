@@ -548,6 +548,7 @@ struct MobilePlayerCanvas: View {
 
     @Environment(AppModel.self) private var model
     @State private var showControls = true
+    @State private var stepFeedbackVisible = false
     /// D1: pinch switches the video between fit (letterboxed) and fill (cropped).
     @State private var isFill = false
     @State private var hideControlsTask: Task<Void, Never>?
@@ -578,6 +579,7 @@ struct MobilePlayerCanvas: View {
                 playback: playback,
                 showControls: $showControls,
                 isFill: $isFill,
+                stepFeedbackVisible: $stepFeedbackVisible,
                 // #6 (revised): one tap only brings the controls in or out;
                 // play / pause needs the deliberate double tap.
                 onSingleTap: {
@@ -589,9 +591,13 @@ struct MobilePlayerCanvas: View {
                         hideControlsTask?.cancel()
                     }
                 },
-                onDoubleTap: {
+                onDoubleTap: { zone in
                     guard playback.isReady else { return }
-                    playback.togglePlayback()
+                    switch zone {
+                    case .rewind: playback.seekBy(-10)
+                    case .forward: playback.seekBy(10)
+                    case .toggle: playback.togglePlayback()
+                    }
                     withAnimation(BtbMotion.snappy) { showControls = true }
                     scheduleControlsHide()
                 },
@@ -717,6 +723,9 @@ struct MobilePlayerCanvas: View {
                 scheduleControlsHide()
             }
             .accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
+            // The ±10s double-tap HUD owns the centre of the picture; keep
+            // the play/pause glyph out of it until the HUD fades.
+            .opacity(stepFeedbackVisible ? 0 : 1)
 
             centerButton("goforward.15", size: isFullscreen ? 54 : 44) {
                 skip(15)

@@ -120,7 +120,7 @@ struct MobileMessageView: View {
             Button {
                 model.presentLogin()
             } label: {
-                Text("扫码登录")
+                Text("登录")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 26)

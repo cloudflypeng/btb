@@ -39,6 +39,7 @@ struct MobileLoginView: View {
 
     @State private var mode: LoginMode = .phone
     @State private var isAddingAccount = false
+    @State private var confirmLogout = false
     @FocusState private var focusedField: Field?
 
     private enum LoginMode: Hashable {
@@ -107,6 +108,14 @@ struct MobileLoginView: View {
         }
         .task(id: model.qrPayload?.authCode) {
             await pollLoop()
+        }
+        .confirmationDialog("退出当前账号？", isPresented: $confirmLogout, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) {
+                Task { await model.logout() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("退出后仍会保留本机下载与设置。")
         }
         .sheet(isPresented: captchaPresented) {
             if let challenge = model.smsCaptchaChallenge {
@@ -276,7 +285,7 @@ struct MobileLoginView: View {
                 Spacer()
                 if model.activeAccount != nil {
                     Button(role: .destructive) {
-                        Task { await model.logout() }
+                        confirmLogout = true
                     } label: {
                         Text("退出当前账号")
                             .font(.system(size: 12.5))

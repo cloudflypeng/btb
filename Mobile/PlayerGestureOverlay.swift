@@ -6,17 +6,25 @@ import UIKit
 /// D1: the gesture layer over the video.
 ///
 /// - tap: show / hide the controls
-/// - double tap: play / pause
+/// - double tap: left third seeks back 10s, right third seeks forward 10s,
+///   the middle toggles play / pause
 /// - horizontal drag: scrub, with the target time in a HUD
 /// - vertical drag on the left half: screen brightness; right half: volume
 /// - long press: 2× speed while held
 /// - pinch in / out: switch between fit and fill
+enum PlayerDoubleTapZone {
+    case rewind, toggle, forward
+}
+
 struct PlayerGestureOverlay: View {
     let playback: MobilePlaybackController
     @Binding var showControls: Bool
     @Binding var isFill: Bool
+    /// True while the ±10s double-tap HUD is on screen, so the player can
+    /// hide its centre play/pause button behind it.
+    @Binding var stepFeedbackVisible: Bool
     var onSingleTap: () -> Void
-    var onDoubleTap: () -> Void
+    var onDoubleTap: (PlayerDoubleTapZone) -> Void
     /// Portrait: the picture itself is the way out — drag it down, the page
     /// follows the finger and closes past the threshold. Landscape keeps the
     /// vertical drags for brightness and volume, so fullscreen leaves through
@@ -53,8 +61,8 @@ struct PlayerGestureOverlay: View {
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(
-                    TapGesture(count: 2)
-                        .onEnded { onDoubleTap() }
+                    SpatialTapGesture(count: 2)
+                        .onEnded { value in handleDoubleTap(at: value.location.x, width: geo.size.width) }
                         .exclusively(before: TapGesture().onEnded { onSingleTap() })
                 )
                 .simultaneousGesture(drag(in: geo.size))
@@ -72,6 +80,30 @@ struct PlayerGestureOverlay: View {
             }
         }
         .animation(BtbMotion.snappy, value: hud)
+    }
+
+    // MARK: - Double tap
+
+    private func handleDoubleTap(at x: CGFloat, width: CGFloat) {
+        guard playback.isReady else { return }
+        let fraction = x / max(width, 1)
+        let zone: PlayerDoubleTapZone = fraction < 1.0 / 3.0 ? .rewind
+            : (fraction > 2.0 / 3.0 ? .forward : .toggle)
+        switch zone {
+        case .rewind:
+            withAnimation(BtbMotion.snappy) { stepFeedbackVisible = true }
+            hud = HUD(icon: "gobackward.10", text: "后退 10 秒")
+            scheduleHUDHide()
+        case .forward:
+            withAnimation(BtbMotion.snappy) { stepFeedbackVisible = true }
+            hud = HUD(icon: "goforward.10", text: "前进 10 秒")
+            scheduleHUDHide()
+        case .toggle:
+            stepFeedbackVisible = false
+            hud = nil
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onDoubleTap(zone)
     }
 
     // MARK: - Drag
@@ -235,18 +267,18 @@ struct PlayerGestureOverlay: View {
                 .font(.system(size: 22, weight: .semibold))
             HStack(spacing: 4) {
                 Text(hud.text)
-                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
                 if let detail = hud.detail {
                     Text("/ \(detail)")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.6))
                 }
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func scheduleHUDHide() {
@@ -255,6 +287,7 @@ struct PlayerGestureOverlay: View {
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
             hud = nil
+            withAnimation(BtbMotion.snappy) { stepFeedbackVisible = false }
         }
     }
 

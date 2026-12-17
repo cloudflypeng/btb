@@ -23,6 +23,8 @@ struct MobileProfileView: View {
                     ProgressView("正在加载个人主页…")
                         .frame(maxWidth: .infinity)
                         .padding(.top, 80)
+                } else if model.hasAccount {
+                    loadFailed
                 } else {
                     loggedOut
                 }
@@ -45,7 +47,7 @@ struct MobileProfileView: View {
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(AppTheme.text(scheme))
             Spacer()
-            if model.profile != nil {
+            if model.hasAccount || model.profile != nil {
                 NavigationLink {
                     MobileSettingsView()
                 } label: {
@@ -247,6 +249,38 @@ struct MobileProfileView: View {
         .buttonStyle(.plain)
     }
 
+    private var loadFailed: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(AppTheme.secondary(scheme))
+            Text("个人主页加载失败")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(AppTheme.text(scheme))
+            if let error = model.profileError {
+                Text(error)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AppTheme.secondary(scheme))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            Button {
+                Task { await model.refreshProfile() }
+            } label: {
+                Text("重试")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 26)
+                    .frame(height: 42)
+                    .background(AppTheme.brand, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
     private var loggedOut: some View {
         VStack(spacing: 14) {
             AppMark(size: 58)
@@ -268,7 +302,7 @@ struct MobileProfileView: View {
             Button {
                 model.presentLogin()
             } label: {
-                Text("扫码登录")
+                Text("登录")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 26)

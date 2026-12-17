@@ -22,7 +22,7 @@ struct MobileLoginPrompt: View {
             Button {
                 model.presentLogin()
             } label: {
-                Text("扫码登录")
+                Text("登录")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 24)
@@ -375,6 +375,14 @@ struct MobilePlaylistsView: View {
 
                         if model.isLoadingPlaylists && model.favoriteFolders.isEmpty {
                             ProgressView().padding(.top, 50)
+                        } else if model.favoriteFolders.isEmpty {
+                            if model.playlistsError == nil {
+                                MobileEmptyState(
+                                    icon: "star",
+                                    title: "还没有收藏夹",
+                                    message: "收藏的视频会出现在这里。"
+                                )
+                            }
                         } else {
                             ForEach(model.favoriteFolders) { folder in
                                 NavigationLink {
@@ -923,11 +931,13 @@ struct MobileFollowingView: View {
                                 .tint(AppTheme.brand)
                                 .padding(.top, 50)
                         } else if model.followingUPs.isEmpty {
-                            MobileEmptyState(
-                                icon: "person.2",
-                                title: emptyTitle,
-                                message: emptyMessage
-                            )
+                            if model.followingError == nil {
+                                MobileEmptyState(
+                                    icon: "person.2",
+                                    title: emptyTitle,
+                                    message: emptyMessage
+                                )
+                            }
                         } else {
                             ForEach(model.followingUPs) { up in
                                 NavigationLink {

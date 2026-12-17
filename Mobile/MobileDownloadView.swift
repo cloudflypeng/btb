@@ -8,7 +8,15 @@ struct MobileDownloadView: View {
     @State private var jobToRemove: DownloadJob?
 
     private var activeJobs: [DownloadJob] {
-        model.downloadJobs.filter { !$0.isCompleted }
+        model.downloadJobs.filter(\.isDownloading)
+    }
+
+    private var pausedJobs: [DownloadJob] {
+        model.downloadJobs.filter(\.isPaused)
+    }
+
+    private var failedJobs: [DownloadJob] {
+        model.downloadJobs.filter(\.isFailed)
     }
 
     private var completedJobs: [DownloadJob] {
@@ -31,10 +39,18 @@ struct MobileDownloadView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
                 } else if model.downloadJobs.isEmpty {
-                    emptyState
+                    if model.downloadError == nil {
+                        emptyState
+                    }
                 } else {
                     if !activeJobs.isEmpty {
                         jobSection(title: "下载中", jobs: activeJobs)
+                    }
+                    if !pausedJobs.isEmpty {
+                        jobSection(title: "已暂停", jobs: pausedJobs)
+                    }
+                    if !failedJobs.isEmpty {
+                        jobSection(title: "下载失败", jobs: failedJobs)
                     }
                     if !completedJobs.isEmpty {
                         jobSection(title: "已完成", jobs: completedJobs)

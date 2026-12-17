@@ -72,7 +72,7 @@ struct MobileSettingsView: View {
     }
 
     private var accountSection: some View {
-        settingsSection(title: "账号", subtitle: "登录凭据只保存在本机 bbcore 数据目录。") {
+        settingsSection(title: "账号", subtitle: "登录凭据只保存在本机。") {
             if model.accounts.isEmpty {
                 settingsRow(title: "未登录", subtitle: "登录后可同步收藏、关注、历史与消息。") {
                     Button("手机号登录") {
