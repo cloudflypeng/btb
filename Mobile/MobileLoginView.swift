@@ -223,7 +223,7 @@ struct MobileLoginView: View {
                 .background(smsFormReady ? AppTheme.brand : AppTheme.surface(scheme), in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MobileNoDimButtonStyle())
             .disabled(!canLogin)
             .padding(.horizontal, 6) // 18pt panel inset + 6pt = 24pt screen margin
         }
@@ -291,7 +291,7 @@ struct MobileLoginView: View {
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MobileNoDimButtonStyle())
             .disabled(!canSendCode)
             .padding(.trailing, 14)
         }

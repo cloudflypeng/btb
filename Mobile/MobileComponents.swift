@@ -77,6 +77,15 @@ struct MobileErrorBanner: View {
     }
 }
 
+/// 不禁用压暗的按钮样式。`.buttonStyle(.plain)` 加 `.disabled` 时 SwiftUI 会把
+/// label 再乘约 50% 透明度，把调用方写好的禁用色（#8A8A8A / #F2F2F2）压暗一截；
+/// 这里只在按下时降到 0.85，禁用态的颜色完全由调用方决定。
+struct MobileNoDimButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
 /// 主按钮：高 44pt、胶囊（圆角 22）、左右内边距 24pt、最小宽 120pt；
 /// 可用时品牌红 #FF0033 + 白字 15pt semibold，按下加深到 #E0002B。
 struct MobilePrimaryButton: View {

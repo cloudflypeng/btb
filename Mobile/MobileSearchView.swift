@@ -112,7 +112,7 @@ struct MobileSearchView: View {
                     .frame(height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MobileNoDimButtonStyle())
             .disabled(model.searchTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.leading, 12)
