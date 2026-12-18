@@ -1,936 +1,682 @@
 import SwiftUI
+import UIKit
+import CoreText
 
+/// 动态页（规格 08 / 09）：「视频 / 关注」两段 + 最常访问 + 视频卡 / 图文卡混排。
 struct MobileDynamicView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    @State private var selectedCard: DynamicCard?
-    @State private var selectedUP: MobileUPRoute?
-    @State private var selectedAnime: MobileAnimeRoute?
-    @State private var selectedLive: LiveRoom?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            if model.hasAccount {
-                feedTypeBar
-                Divider().opacity(0.5)
-            }
-            feed
-        }
-        .background(AppTheme.background(scheme))
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(item: $selectedCard) { card in
-            MobileDynamicDetailView(card: card)
-        }
-        .navigationDestination(item: $selectedUP) { route in
-            MobileUPView(route: route)
-        }
-        .navigationDestination(item: $selectedAnime) { route in
-            MobileAnimeSeasonView(seasonID: route.seasonID)
-        }
-        .navigationDestination(item: $selectedLive) { room in
-            MobileLiveRoomView(room: room)
-        }
-        .task {
-            if !model.dynamicLoaded || model.dynamicCards.isEmpty {
-                await model.loadDynamicFeed(reset: true)
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text("动态")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Spacer()
-            if model.hasAccount {
-                MobileRefreshButton(disabled: model.isLoadingDynamic) {
-                    Task { await model.loadDynamicFeed(reset: true) }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-    }
-
-    private var feedTypeBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(DynamicFeedType.allCases) { type in
-                    MobilePill(title: type.title, isSelected: model.dynamicFeedType == type) {
-                        guard model.dynamicFeedType != type else { return }
-                        Task { await model.setDynamicFeedType(type) }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-        .padding(.bottom, 8)
-    }
-
-    @ViewBuilder
-    private var feed: some View {
-        if !model.hasAccount {
-            GeometryReader { geo in
-                ScrollView {
-                    MobileLoginGate(
-                        icon: "bolt.horizontal.circle",
-                        title: "登录后查看关注动态",
-                        message: "关注的人发新视频会出现在这里"
-                    )
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
-                }
-                .scrollIndicators(.hidden)
-                .refreshable {
-                    await model.loadDynamicFeed(reset: true)
-                }
-            }
-        } else {
-            loggedInFeed
-        }
-    }
-
-    private var loggedInFeed: some View {
-        ScrollView {
-            if model.isLoadingDynamic && model.dynamicCards.isEmpty {
-                VStack(spacing: 12) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        MobileDynamicSkeleton()
-                    }
-                }
-                .padding(14)
-            } else if let error = model.dynamicError, model.dynamicCards.isEmpty {
-                MobileErrorBanner(text: error) {
-                    Task { await model.loadDynamicFeed(reset: true) }
-                }
-                .padding(14)
-            } else if model.dynamicCards.isEmpty {
-                Text("还没有动态")
-                    .font(.system(size: 13))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 80)
-            } else {
-                LazyVStack(spacing: 12) {
-                    ForEach(model.dynamicCards) { card in
-                        let isVideoPost = card.attachment.video != nil
-                        MobileDynamicCardView(card: card, edgeToEdge: isVideoPost) {
-                            selectedCard = card
-                        } onOpenUP: { author in
-                            guard let mid = author.mid else { return }
-                            selectedUP = MobileUPRoute(mid: mid, name: author.name, avatarURL: author.avatarURL)
-                        } onOpenPGC: { seasonID in
-                            selectedAnime = MobileAnimeRoute(seasonID: seasonID)
-                        } onOpenLive: { live in
-                            selectedLive = LiveRoom(
-                                roomID: live.roomID,
-                                coverURL: live.coverURL,
-                                title: live.title,
-                                areaName: live.areaName
-                            )
-                        }
-                        .padding(.horizontal, isVideoPost ? 0 : 14)
-                    }
-
-                    InfiniteScrollFooter(
-                        isLoading: model.isLoadingDynamic,
-                        hasMore: model.dynamicHasMore,
-                        failed: model.dynamicError != nil
-                    ) {
-                        Task { await model.loadMoreDynamic() }
-                    }
-                    .padding(.horizontal, 14)
-                }
-                .padding(.vertical, 14)
-            }
-        }
-        .scrollIndicators(.hidden)
-        .refreshable {
-            await model.loadDynamicFeed(reset: true)
-        }
-    }
-}
-
-struct MobileDynamicCardView: View {
-    let card: DynamicCard
-    var isDetail = false
-    var edgeToEdge = false
-    var onOpen: (() -> Void)?
-    var onComment: (() -> Void)?
-    var onOpenUP: ((DynamicAuthor) -> Void)?
-    var onOpenPGC: ((Int64) -> Void)?
-    var onOpenLive: ((DynamicLiveAttachment) -> Void)?
-    var onOpenImage: (([DynamicPicture], Int) -> Void)?
-
     @Environment(AppModel.self) private var model
     @Environment(MobileRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
 
+    @State private var segment: BiliDynamicSegment = .video
+    @State private var hiddenIDs = Set<String>()
+    @State private var selectedUP: MobileUPRoute?
+    @State private var showFollowing = false
+    @State private var selectedCard: DynamicCard?
+
+    private var state: BiliDynamicFeedState { model.biliDynamicState(segment) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
-                .padding(.horizontal, edgeToEdge ? 14 : 0)
-
-            if !card.text.isEmpty {
-                Text(card.text)
-                    .font(.system(size: isDetail ? 14.5 : 14))
-                    .lineSpacing(4)
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .lineLimit(isDetail ? nil : 8)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, edgeToEdge ? 14 : 0)
-            }
-
-            attachment(card.attachment)
-
-            if let orig = card.orig {
-                quote(orig)
-                    .padding(.horizontal, edgeToEdge ? 14 : 0)
-            }
-
-            actionBar
-                .padding(.horizontal, edgeToEdge ? 14 : 0)
+        VStack(spacing: 0) {
+            segmentBar
+            content
         }
-        .padding(.horizontal, edgeToEdge ? 0 : 14)
-        .padding(.vertical, edgeToEdge ? 8 : 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if edgeToEdge {
-                Color.clear
-            } else {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AppTheme.surface(scheme))
+        .background(Bili.canvas(scheme).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $selectedUP) { route in
+            MobileUPView(route: route)
+        }
+        .navigationDestination(isPresented: $showFollowing) {
+            MobileFollowingView()
+        }
+        .navigationDestination(item: $selectedCard) { card in
+            MobileDynamicDetailView(card: card)
+        }
+        .task(id: model.activeAccount?.mid) {
+            guard model.hasAccount else { return }
+            await model.loadBiliFrequentUPs()
+            await model.loadBiliDynamic(segment: segment)
+        }
+        .onChange(of: segment) { _, newValue in
+            guard model.hasAccount else { return }
+            Task { await model.loadBiliDynamic(segment: newValue) }
+        }
+    }
+
+    // MARK: 分段条（高 40）
+
+    private var segmentBar: some View {
+        // 下划线定宽 36 使每个 tab 占宽 36：原图两 tab 中心距 64.75 → 间距 = 64.75 - 36 = 28.5
+        HStack(spacing: 28.5) {
+            ForEach(BiliDynamicSegment.allCases) { tab in
+                let selected = segment == tab
+                Button {
+                    guard segment != tab else { return }
+                    segment = tab
+                } label: {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Text(tab.title)
+                            .biliFont(.segTab(selected))
+                            .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                        Spacer().frame(height: 9)
+                        Capsule()
+                            .fill(Bili.pink)
+                            .frame(width: 36, height: 3)
+                            .opacity(selected ? 1 : 0)
+                        Spacer().frame(height: 5)
+                    }
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+    }
+
+    // MARK: 正文
+
+    @ViewBuilder
+    private var content: some View {
+        if !model.hasAccount {
+            ScrollView {
+                BiliMessageStateView(
+                    icon: "bolt.horizontal.circle",
+                    title: "登录后查看关注动态",
+                    message: "关注的人发新视频会出现在这里",
+                    actionTitle: "登录"
+                ) {
+                    model.presentLogin()
+                }
+                .frame(maxWidth: .infinity, minHeight: 420)
+            }
+            .scrollIndicators(.hidden)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    frequentSection
+                    feedContent
+                }
+            }
+            .scrollIndicators(.hidden)
+            .refreshable {
+                await model.loadBiliFrequentUPs(force: true)
+                await model.loadBiliDynamic(segment: segment, force: true)
+            }
+            .tint(Bili.pink)
+        }
+    }
+
+    // MARK: 最常访问（§3.1 / §6）
+
+    @ViewBuilder
+    private var frequentSection: some View {
+        if !model.biliFrequentUPs.isEmpty {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("最常访问")
+                        .biliFont(.frequentTitle)
+                        .foregroundStyle(Bili.ink(scheme))
+                    Spacer()
+                    if segment == .follow {
+                        Button {
+                            showFollowing = true
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text("更多")
+                                    .biliFont(.summary13)
+                                    .foregroundStyle(Bili.ink2(scheme))
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Bili.ink2(scheme))
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .frame(height: 16)
+                        .accessibilityLabel("更多关注")
+                    }
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 16)
+                .frame(height: 16)
+                .padding(.top, 2)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 21) {
+                        ForEach(model.biliFrequentUPs) { up in
+                            Button {
+                                selectedUP = MobileUPRoute(mid: up.mid, name: up.name, avatarURL: up.avatarURL)
+                            } label: {
+                                VStack(spacing: 6) {
+                                    BiliCover(url: up.avatarURL, fill: Bili.skeletonFill(scheme))
+                                        .frame(width: 48, height: 48)
+                                        .clipShape(Circle())
+                                    BiliFrequentName(text: up.name)
+                                        .frame(width: 69, alignment: .center)
+                                        .frame(height: 28, alignment: .top)
+                                }
+                                .frame(width: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(up.name)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 13)
+            }
+            .background(Bili.canvas(scheme))
+            cardGap
+        } else {
+            cardGap
+        }
+    }
+
+    private var cardGap: some View {
+        Bili.canvasAlt(scheme)
+            .frame(height: 10)
+            .frame(maxWidth: .infinity)
+    }
+
+    // MARK: 动态流
+
+    @ViewBuilder
+    private var feedContent: some View {
+        let cards = state.cards.filter { !hiddenIDs.contains($0.id) }
+        if state.isLoading && cards.isEmpty {
+            VStack(spacing: 0) {
+                BiliDynamicSkeleton()
+                cardGap
+                BiliDynamicSkeleton()
+                cardGap
+            }
+        } else if let error = state.error, cards.isEmpty {
+            BiliMessageStateView(
+                icon: "exclamationmark.triangle",
+                title: error,
+                message: nil,
+                actionTitle: "重试"
+            ) {
+                Task { await model.loadBiliDynamic(segment: segment, force: true) }
+            }
+            .padding(.top, 110)
+        } else if cards.isEmpty {
+            BiliMessageStateView(
+                icon: "play.rectangle",
+                title: segment == .video ? "还没有视频动态" : "还没有关注动态",
+                message: segment == .video ? "关注的人投稿视频时会出现在这里" : "关注的人发动态时会出现在这里",
+                actionTitle: nil,
+                action: nil
+            )
+            .padding(.top, 110)
+        } else {
+            ForEach(cards) { card in
+                BiliDynamicCard(
+                    card: card,
+                    onOpenVideo: { video in openVideo(video, card: card) },
+                    onOpenUP: { author in openUP(author) },
+                    onOpenCard: { selectedCard = card },
+                    onHide: { hiddenIDs.insert(card.id) },
+                    onRefresh: { Task { await model.loadBiliDynamic(segment: segment, force: true) } }
+                )
+                .onAppear {
+                    if card.id == cards.last?.id {
+                        Task { await model.loadMoreBiliDynamic(segment: segment) }
+                    }
+                }
+                cardGap
+            }
+            if state.isLoadingMore {
+                ProgressView()
+                    .tint(Bili.pink)
+                    .padding(.vertical, 16)
+            }
+        }
+    }
+
+    private func openVideo(_ video: DynamicVideoAttachment, card: DynamicCard) {
+        router.open(VideoItem(
+            dynamicVideo: video,
+            ownerName: card.author.name,
+            ownerFaceURL: card.author.avatarURL,
+            ownerMid: card.author.mid
+        ))
+    }
+
+    private func openUP(_ author: DynamicAuthor) {
+        guard let mid = author.mid else { return }
+        selectedUP = MobileUPRoute(mid: mid, name: author.name, avatarURL: author.avatarURL)
+    }
+}
+
+// MARK: - 动态卡（卡型 A 视频 / 卡型 B 图文）
+
+private struct BiliDynamicCard: View {
+    let card: DynamicCard
+    let onOpenVideo: (DynamicVideoAttachment) -> Void
+    let onOpenUP: (DynamicAuthor) -> Void
+    let onOpenCard: () -> Void
+    let onHide: () -> Void
+    let onRefresh: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var expanded = false
+    @State private var bodyWidth: CGFloat = 361
+
+    private var video: DynamicVideoAttachment? { card.attachment.video }
+    private var pictures: [DynamicPicture] { card.attachment.pictures }
+
+    private var title: String {
+        if let video {
+            let archiveTitle = video.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = video.desc.trimmingCharacters(in: .whitespacesAndNewlines)
+            return archiveTitle == body ? "" : archiveTitle
+        }
+        return card.opusTitle
+    }
+
+    private var bodyText: String {
+        if let video {
+            let raw = video.desc.trimmingCharacters(in: .whitespacesAndNewlines)
+            return raw
+        }
+        let summary = card.opusSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !summary.isEmpty { return summary }
+        if title.isEmpty { return card.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return ""
+    }
+
+    private var subtitle: String {
+        let time = BiliFormat.relativeTime(card.author.pubTs)
+        let action = card.author.pubAction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if time.isEmpty { return action }
+        if action.isEmpty { return time }
+        return time + " · " + action
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.top, 17)
+            if !title.isEmpty {
+                Text(title)
+                    .biliFont(video != nil ? .videoCardTitle : .cardTitle)
+                    .foregroundStyle(Bili.ink(scheme))
+                    .lineSpacing(2.7)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6.4)
+            }
+            if !bodyText.isEmpty {
+                expandableBody
+                    .padding(.horizontal, 12)
+                    .padding(.top, title.isEmpty ? 8 : 26)
+            }
+            media
+            actionRow
+                .padding(.top, 38)
+                .padding(.bottom, 5)
+        }
+        .background(Bili.canvas(scheme))
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Button {
+                onOpenUP(card.author)
+            } label: {
+                BiliCover(url: card.author.avatarURL, fill: Bili.skeletonFill(scheme))
+                    .frame(width: 38, height: 38)
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(card.author.name)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.author.name)
+                    .biliFont(.cardName)
+                    .foregroundStyle(Bili.pink)
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .biliFont(.sub12)
+                        .foregroundStyle(Bili.ink3(scheme))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.top, 1)
+
+            Spacer(minLength: 4)
+
+            Menu {
+                Button {
+                    onRefresh()
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) {
+                    onHide()
+                } label: {
+                    Label("不感兴趣", systemImage: "eye.slash")
+                }
+            } label: {
+                BiliVerticalDots()
+                    .foregroundStyle(Bili.ink2(scheme))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("更多操作")
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 1)
+        .frame(height: 44, alignment: .top)
+    }
+
+    // MARK: 正文（折叠 2 行 + 内联「… 展开」/「收起」）
+
+    private var expandableBody: some View {
+        let text = bodyText
+        let long = isLongBody(text, width: bodyWidth)
+        return VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if expanded || !long {
+                    Text(text)
+                } else {
+                    Text(collapsedPrefix(text, width: bodyWidth))
+                    + Text("… ")
+                    + Text("展开").foregroundColor(Bili.blue(scheme))
+                }
+            }
+            .biliFont(.postBody)
+            .foregroundStyle(Bili.ink(scheme))
+            .lineLimit(expanded ? nil : 2)
+            .lineSpacing(3.1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bodyWidth = $0 }
+            if expanded && long {
+                Text("收起")
+                    .biliFont(.postBody)
+                    .foregroundStyle(Bili.blue(scheme))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            onOpen?()
+            guard long else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                expanded.toggle()
+            }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
+        .accessibilityHint(long ? (expanded ? "双击收起" : "双击展开全文") : "")
+        .accessibilityAddTraits(long ? .isButton : [])
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 10) {
+    private func bodyFont() -> UIFont {
+        UIFont.systemFont(ofSize: 16, weight: .regular)
+    }
+
+    private func bodyLineLimitHeight() -> CGFloat {
+        ceil(bodyFont().lineHeight * 2 + 3.1)
+    }
+
+    private func textHeight(_ string: String, width: CGFloat) -> CGFloat {
+        let attr = NSAttributedString(string: string, attributes: [.font: bodyFont()])
+        let rect = attr.boundingRect(
+            with: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        return ceil(rect.height)
+    }
+
+    private func isLongBody(_ text: String, width: CGFloat) -> Bool {
+        textHeight(text, width: width) > bodyLineLimitHeight() + 1
+    }
+
+    /// 折叠时按实际宽度二分出能放进 2 行、后接「… 展开」的最大前缀。
+    private func collapsedPrefix(_ text: String, width: CGFloat) -> String {
+        let ns = text as NSString
+        let suffix = "… 展开"
+        let limit = bodyLineLimitHeight()
+        var low = 0
+        var high = ns.length
+        while low < high {
+            let mid = (low + high + 1) / 2
+            let candidate = ns.substring(to: mid) + suffix
+            if textHeight(candidate, width: width) <= limit {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        return ns.substring(to: low).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: 封面 / 图片
+
+    @ViewBuilder
+    private var media: some View {
+        if let video {
             Button {
-                authorTap?()
+                onOpenVideo(video)
             } label: {
-                AvatarView(url: card.author.avatarURL, size: isDetail ? 42 : 38)
+                videoCover(video)
             }
             .buttonStyle(.plain)
-            .disabled(authorTap == nil)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Button {
-                        authorTap?()
-                    } label: {
-                        Text(card.author.name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(authorTap == nil)
-                    if card.author.isTop {
-                        Text("置顶")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.brand)
-                            .padding(.horizontal, 5)
-                            .frame(height: 16)
-                            .background(AppTheme.brand.opacity(0.12), in: Capsule())
-                    }
-                }
-                HStack(spacing: 6) {
-                    if !card.author.pubAction.isEmpty {
-                        Text(card.author.pubAction)
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                    }
-                    Text(card.author.pubTime)
-                        .foregroundStyle(AppTheme.tertiary(scheme))
-                }
-                .font(.system(size: 11))
-            }
-
-            Spacer(minLength: 8)
-
-            ShareLink(item: webURL) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            .accessibilityLabel(coverAccessibility(video))
+            .padding(.horizontal, 12)
+            .padding(.top, 11)
+        } else if !pictures.isEmpty {
+            pictureContent
+                .padding(.top, title.isEmpty ? 8 : 12)
         }
     }
 
-    private var webURL: URL {
-        URL(string: "https://t.bilibili.com/\(card.id)") ?? URL(string: "https://t.bilibili.com")!
+    private func videoCover(_ video: DynamicVideoAttachment) -> some View {
+        BiliCover(url: video.coverURL)
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0), location: 0),
+                        .init(color: .black.opacity(0.45), location: 0.45),
+                        .init(color: .black.opacity(0.85), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 48)
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 8) {
+                    if !video.durationText.isEmpty {
+                        Text(video.durationText)
+                    }
+                    let play = BiliFormat.compactNumeric(video.playText)
+                    if !play.isEmpty {
+                        Text("\(play)播放")
+                    }
+                    let danmaku = BiliFormat.compactNumeric(video.danmakuText)
+                    if !danmaku.isEmpty {
+                        Text("\(danmaku)弹幕")
+                    }
+                }
+                .biliFont(.coverMeta)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
+                .padding(.leading, 10)
+                .padding(.bottom, 8)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
-    private var authorTap: (() -> Void)? {
-        if let pgc = card.attachment.pgc,
-           let seasonID = Int64(pgc.seasonID),
-           let onOpenPGC {
-            return { onOpenPGC(seasonID) }
-        }
-        guard let onOpenUP, card.author.mid != nil else { return nil }
-        return { onOpenUP(card.author) }
+    private func coverAccessibility(_ video: DynamicVideoAttachment) -> String {
+        var parts = [video.title, video.playText.isEmpty ? "" : BiliFormat.compactNumeric(video.playText) + "播放"]
+        parts = parts.filter { !$0.isEmpty }
+        return parts.joined(separator: "，")
     }
 
     @ViewBuilder
-    private func attachment(_ attachment: DynamicAttachment) -> some View {
-        if let video = attachment.video {
-            if edgeToEdge {
-                MobileFeedCard(video: VideoItem(
-                    dynamicVideo: video,
-                    ownerName: card.author.name,
-                    ownerFaceURL: card.author.avatarURL,
-                    ownerMid: card.author.mid
-                ))
-            } else {
-                videoCard(video)
-            }
-        } else if !attachment.pictures.isEmpty {
-            MobileDynamicImageGrid(pictures: attachment.pictures, onSelect: onOpenImage)
-                .padding(.horizontal, edgeToEdge ? 14 : 0)
-        } else if let pgc = attachment.pgc {
-            Group {
-                if let onOpenPGC, let seasonID = Int64(pgc.seasonID) {
-                    Button {
-                        onOpenPGC(seasonID)
-                    } label: {
-                        mediaCard(
-                            cover: pgc.coverURL,
-                            badge: pgc.badge,
-                            title: pgc.title.isEmpty ? "番剧" : pgc.title,
-                            subtitle: "番剧",
-                            wide: false
-                        )
+    private var pictureContent: some View {
+        if pictures.count == 1, let picture = pictures.first {
+            BiliCover(url: picture.url)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.horizontal, 12)
+                .accessibilityLabel("动态图片")
+        } else {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
+                ForEach(pictures.prefix(9)) { picture in
+                    GeometryReader { geo in
+                        BiliCover(url: picture.url)
+                            .frame(width: geo.size.width, height: geo.size.width)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    mediaCard(
-                        cover: pgc.coverURL,
-                        badge: pgc.badge,
-                        title: pgc.title.isEmpty ? "番剧" : pgc.title,
-                        subtitle: "番剧",
-                        wide: false
-                    )
+                    .aspectRatio(1, contentMode: .fit)
+                    .accessibilityLabel("动态图片")
                 }
             }
-            .padding(.horizontal, edgeToEdge ? 14 : 0)
-        } else if let live = attachment.live {
-            Group {
-                if let onOpenLive {
-                    Button {
-                        onOpenLive(live)
-                    } label: {
-                        mediaCard(
-                            cover: live.coverURL,
-                            badge: "直播中",
-                            title: live.title,
-                            subtitle: live.areaName,
-                            wide: false
-                        )
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    mediaCard(
-                        cover: live.coverURL,
-                        badge: "直播中",
-                        title: live.title,
-                        subtitle: live.areaName,
-                        wide: false
-                    )
-                }
-            }
-            .padding(.horizontal, edgeToEdge ? 14 : 0)
-        } else if let article = attachment.article {
-            mediaCard(
-                cover: article.coverURL,
-                badge: "专栏",
-                title: article.title,
-                subtitle: article.summary,
-                wide: false
-            )
-            .padding(.horizontal, edgeToEdge ? 14 : 0)
+            .padding(.horizontal, 16)
         }
     }
 
-    private func videoCard(_ video: DynamicVideoAttachment) -> some View {
+    // MARK: 行动行（转发 / 评论 / 赞）
+
+    private var actionRow: some View {
+        HStack(spacing: 0) {
+            actionItem(
+                symbol: "arrowshape.turn.up.right",
+                text: card.forwardCount > 0 ? BiliFormat.count(card.forwardCount) : "转发",
+                label: card.forwardCount > 0 ? "转发 \(card.forwardCount)" : "转发"
+            )
+            actionItem(
+                symbol: "bubble.left",
+                text: BiliFormat.count(card.commentCount),
+                label: "评论 \(card.commentCount)"
+            )
+            actionItem(
+                symbol: "hand.thumbsup",
+                text: BiliFormat.count(card.likeCount),
+                label: "赞 \(card.likeCount)"
+            )
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 36)
+    }
+
+    private func actionItem(symbol: String, text: String, label: String) -> some View {
         Button {
-            router.open(VideoItem(
-                dynamicVideo: video,
-                ownerName: card.author.name,
-                ownerFaceURL: card.author.avatarURL,
-                ownerMid: card.author.mid
-            ))
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                RemoteImage(url: video.coverURL)
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .frame(width: isDetail ? 150 : 132)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(alignment: .bottomTrailing) {
-                        if !video.durationText.isEmpty {
-                            Text(video.durationText)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
-                                .padding(5)
-                        }
-                    }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(video.title.isEmpty ? "视频" : video.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AppTheme.text(scheme))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if !video.desc.isEmpty {
-                        Text(video.desc)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                            .lineLimit(2)
-                    }
-                    HStack(spacing: 8) {
-                        if !video.playText.isEmpty {
-                            Label(video.playText, systemImage: "play.rectangle")
-                        }
-                        Text(card.author.name)
-                            .lineLimit(1)
-                    }
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
-                }
-
-                Spacer(minLength: 0)
+            if let video {
+                onOpenVideo(video)
+            } else {
+                onOpenCard()
             }
-            .padding(10)
-            .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .regular))
+                Text(text)
+                    .biliFont(.actionNum, numeric: true)
+            }
+            .foregroundStyle(Bili.ink2(scheme))
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func mediaCard(cover: URL?, badge: String, title: String, subtitle: String, wide: Bool) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            RemoteImage(url: cover)
-                .frame(width: 84, height: 112)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .background(AppTheme.chip(scheme))
-
-            VStack(alignment: .leading, spacing: 6) {
-                if !badge.isEmpty {
-                    Text(badge)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AppTheme.brand)
-                }
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(AppTheme.secondary(scheme))
-                        .lineLimit(2)
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(10)
-        .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func quote(_ orig: DynamicOriginal) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                AvatarView(url: orig.author.avatarURL, size: 20)
-                Text(orig.author.name)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .lineLimit(1)
-                if !orig.author.pubTime.isEmpty {
-                    Text(orig.author.pubTime)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(AppTheme.tertiary(scheme))
-                }
-            }
-
-            if !orig.text.isEmpty {
-                Text(orig.text)
-                    .font(.system(size: 12.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .lineLimit(6)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let video = orig.attachment.video {
-                Button {
-                    router.open(VideoItem(
-                        dynamicVideo: video,
-                        ownerName: orig.author.name,
-                        ownerFaceURL: orig.author.avatarURL,
-                        ownerMid: orig.author.mid
-                    ))
-                } label: {
-                    HStack(spacing: 8) {
-                        RemoteImage(url: video.coverURL)
-                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                            .frame(width: 110)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(video.title)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AppTheme.text(scheme))
-                                .lineLimit(2)
-                            if !video.playText.isEmpty {
-                                Text("\(video.playText) 播放")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(AppTheme.tertiary(scheme))
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-                .buttonStyle(.plain)
-            } else if !orig.attachment.pictures.isEmpty {
-                MobileDynamicImageGrid(pictures: orig.attachment.pictures, onSelect: onOpenImage)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private var actionBar: some View {
-        HStack(spacing: 22) {
-            Button {
-                Task { await model.toggleDynamicLike(card) }
-            } label: {
-                Label(
-                    card.likeCount > 0 ? MobileFormat.count(card.likeCount) : "点赞",
-                    systemImage: card.isLiked ? "heart.fill" : "heart"
-                )
-                .foregroundStyle(card.isLiked ? AppTheme.brand : AppTheme.secondary(scheme))
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                if let onComment {
-                    onComment()
-                } else {
-                    onOpen?()
-                }
-            } label: {
-                Label(
-                    card.commentCount > 0 ? MobileFormat.count(card.commentCount) : "评论",
-                    systemImage: "text.bubble"
-                )
-                .foregroundStyle(AppTheme.secondary(scheme))
-            }
-            .buttonStyle(.plain)
-
-            ShareLink(item: webURL) {
-                Label(
-                    card.forwardCount > 0 ? MobileFormat.count(card.forwardCount) : "转发",
-                    systemImage: "arrowshape.turn.up.right"
-                )
-                .foregroundStyle(AppTheme.secondary(scheme))
-            }
-            .buttonStyle(.plain)
-
-            Spacer(minLength: 0)
-        }
-        .font(.system(size: 12.5, weight: .medium))
+        .accessibilityLabel(label)
     }
 }
 
-private struct MobileDynamicImageGrid: View {
-    let pictures: [DynamicPicture]
-    var onSelect: (([DynamicPicture], Int) -> Void)? = nil
+// MARK: - 骨架
 
-    var body: some View {
-        if pictures.count == 1, let picture = pictures.first {
-            tile(picture, index: 0)
-                .aspectRatio(aspectRatio(picture), contentMode: .fit)
-                .frame(maxHeight: 320)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(pictures.count, 3)),
-                spacing: 4
-            ) {
-                ForEach(Array(pictures.enumerated()), id: \.element.id) { index, picture in
-                    tile(picture, index: index)
-                        .aspectRatio(1, contentMode: .fill)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func tile(_ picture: DynamicPicture, index: Int) -> some View {
-        if let onSelect {
-            Button {
-                onSelect(pictures, index)
-            } label: {
-                RemoteImage(url: picture.url)
-            }
-            .buttonStyle(.plain)
-        } else {
-            RemoteImage(url: picture.url)
-        }
-    }
-
-    private func aspectRatio(_ picture: DynamicPicture) -> CGFloat {
-        guard picture.width > 0, picture.height > 0 else { return 16.0 / 9.0 }
-        return CGFloat(picture.width) / CGFloat(picture.height)
-    }
-}
-
-struct MobileDynamicDetailView: View {
-    let card: DynamicCard
-
-    @Environment(AppModel.self) private var model
+private struct BiliDynamicSkeleton: View {
     @Environment(\.colorScheme) private var scheme
-    @State private var draft = ""
-    @State private var imageViewer: DynamicImageViewerSelection?
-    @State private var selectedUP: MobileUPRoute?
-    @State private var selectedAnime: MobileAnimeRoute?
-    @State private var selectedLive: LiveRoom?
-    @FocusState private var isComposerFocused: Bool
-
-    private var liveCard: DynamicCard {
-        if let active = model.activeDynamic, active.id == card.id { return active }
-        return model.dynamicCards.first { $0.id == card.id } ?? card
-    }
 
     var body: some View {
-        ScrollViewReader { proxy in
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                MobileDynamicCardView(
-                    card: liveCard,
-                    isDetail: true,
-                    onComment: {
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            proxy.scrollTo("dynamic-comments", anchor: .top)
-                        }
-                    },
-                    onOpenUP: { author in
-                        guard let mid = author.mid else { return }
-                        selectedUP = MobileUPRoute(mid: mid, name: author.name, avatarURL: author.avatarURL)
-                    },
-                    onOpenPGC: { seasonID in
-                        selectedAnime = MobileAnimeRoute(seasonID: seasonID)
-                    },
-                    onOpenLive: { live in
-                        selectedLive = LiveRoom(
-                            roomID: live.roomID,
-                            coverURL: live.coverURL,
-                            title: live.title,
-                            areaName: live.areaName
-                        )
-                    },
-                    onOpenImage: { pictures, index in
-                        imageViewer = DynamicImageViewerSelection(pictures: pictures, index: index)
-                    }
-                )
-
-                comments
-                    .id("dynamic-comments")
-            }
-            .padding(14)
-            .padding(.bottom, 70)
-        }
-        }
-        .scrollIndicators(.hidden)
-        .background(AppTheme.background(scheme))
-        .navigationTitle("动态")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesMobileTabBar()
-        .safeAreaInset(edge: .bottom) {
-            composer
-        }
-        .fullScreenCover(item: $imageViewer) { selection in
-            DynamicImageViewer(selection: selection)
-        }
-        .navigationDestination(item: $selectedUP) { route in
-            MobileUPView(route: route)
-        }
-        .navigationDestination(item: $selectedAnime) { route in
-            MobileAnimeSeasonView(seasonID: route.seasonID)
-        }
-        .navigationDestination(item: $selectedLive) { room in
-            MobileLiveRoomView(room: room)
-        }
-        .task(id: card.id) {
-            model.openDynamic(card)
-            await model.loadDynamicComments(for: card, reset: true)
-        }
-    }
-
-    private var comments: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Text("评论")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(AppTheme.text(scheme))
-                if model.dynamicCommentTotal > 0 {
-                    Text(MobileFormat.count(model.dynamicCommentTotal))
-                        .font(.system(size: 12))
-                        .foregroundStyle(AppTheme.secondary(scheme))
-                }
-            }
-
-            if liveCard.commentType <= 0 {
-                Text("该动态暂不支持评论")
-                    .font(.system(size: 13))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
-            } else if model.isLoadingDynamicComments && model.dynamicComments.isEmpty {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-            } else if model.dynamicComments.isEmpty {
-                Text(model.dynamicCommentsError ?? (model.hasAccount ? "还没有评论" : "登录后查看评论"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(model.dynamicComments) { comment in
-                        commentRow(comment)
-                    }
-                    if model.dynamicComments.count < model.dynamicCommentTotal {
-                        InfiniteScrollFooter(
-                            isLoading: model.isLoadingDynamicComments,
-                            hasMore: true,
-                            failed: model.dynamicCommentsError != nil
-                        ) {
-                            Task { await model.loadDynamicComments(for: liveCard) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func commentRow(_ comment: VideoComment) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            AvatarView(url: comment.avatarURL, size: 30)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(comment.author)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AppTheme.secondary(scheme))
-                    if !comment.timeText.isEmpty {
-                        Text(comment.timeText)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(AppTheme.tertiary(scheme))
-                    }
-                    Spacer(minLength: 6)
-                    Button {
-                        Task { await model.toggleDynamicCommentLike(comment, card: liveCard) }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: comment.isLiked ? "heart.fill" : "heart")
-                            if comment.likeCount > 0 {
-                                Text(MobileFormat.count(comment.likeCount))
-                            }
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(comment.isLiked ? AppTheme.brand : AppTheme.tertiary(scheme))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Text(comment.message)
-                    .font(.system(size: 13.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !comment.replies.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(comment.replies.prefix(2)) { reply in
-                            Text("\(reply.author)：\(reply.message)")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(AppTheme.secondary(scheme))
-                                .lineLimit(3)
-                        }
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-            }
-        }
-    }
-
-    private var composer: some View {
-        HStack(spacing: 10) {
-            TextField("发一条友善的评论", text: $draft, axis: .vertical)
-                .focused($isComposerFocused)
-                .font(.system(size: 13.5))
-                .lineLimit(1...3)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-            Button {
-                let text = draft
-                draft = ""
-                isComposerFocused = false
-                Task { _ = await model.postDynamicComment(text, card: liveCard) }
-            } label: {
-                if model.isPostingDynamicComment {
-                    ProgressView().controlSize(.small)
-                        .frame(width: 34, height: 34)
-                } else {
-                    Text("发送")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: 34)
-                        .background(AppTheme.brand, in: Capsule())
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isPostingDynamicComment)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-    }
-}
-
-private struct MobileDynamicSkeleton: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
                 Circle()
-                    .fill(AppTheme.chip(scheme))
+                    .fill(Bili.skeletonFill(scheme))
                     .frame(width: 38, height: 38)
                 VStack(alignment: .leading, spacing: 6) {
-                    Capsule().fill(AppTheme.chip(scheme)).frame(width: 110, height: 10)
-                    Capsule().fill(AppTheme.chip(scheme)).frame(width: 70, height: 8)
+                    bar(width: 110, height: 14)
+                    bar(width: 150, height: 12)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-            Capsule().fill(AppTheme.chip(scheme)).frame(height: 10)
-            Capsule().fill(AppTheme.chip(scheme)).frame(height: 10)
-            Capsule().fill(AppTheme.chip(scheme)).frame(width: 200, height: 10)
-            RoundedRectangle(cornerRadius: 10)
-                .fill(AppTheme.chip(scheme))
-                .frame(height: 120)
+            .padding(.horizontal, 18)
+            bar(width: 280, height: 16)
+                .padding(.horizontal, 12)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Bili.skeletonFill(scheme))
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .padding(.horizontal, 12)
         }
-        .padding(14)
-        .background(AppTheme.surface(scheme), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.top, 17)
+        .padding(.bottom, 5)
+        .background(Bili.canvas(scheme))
+    }
+
+    private func bar(width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Bili.skeletonFill(scheme))
+            .frame(width: width, height: height)
     }
 }
 
-private struct DynamicImageViewerSelection: Identifiable {
-    let id = UUID()
-    let pictures: [DynamicPicture]
-    let index: Int
-}
+// MARK: - 最常访问昵称（12 / 行距 13.3）
 
-private struct DynamicImageViewer: View {
-    let selection: DynamicImageViewerSelection
+/// 规格 §3.1：12 号字、两行行距 13.3（系统默认行高 14.33，`Text.lineSpacing` 不能为负），
+/// 所以用 CoreText 按 69 宽折行后逐行画，用负 spacing 把行距压到 13.3。
+private struct BiliFrequentName: View {
+    let text: String
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var current: Int
-    @State private var dragOffset: CGFloat = 0
-
-    init(selection: DynamicImageViewerSelection) {
-        self.selection = selection
-        _current = State(initialValue: selection.index)
-    }
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizeCategory) private var sizeCategory
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            TabView(selection: $current) {
-                ForEach(Array(selection.pictures.enumerated()), id: \.element.id) { index, picture in
-                    AsyncImage(url: picture.url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFit()
-                        case .failure:
-                            Image(systemName: "photo")
-                                .font(.system(size: 32, weight: .light))
-                                .foregroundStyle(.white.opacity(0.5))
-                        default:
-                            ProgressView()
-                                .tint(.white)
-                        }
-                    }
-                    .tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .offset(y: dragOffset)
-            .scaleEffect(dragOffset > 0 ? max(0.85, 1 - dragOffset / 900) : 1)
-
-            VStack {
-                HStack {
-                    if selection.pictures.count > 1 {
-                        Text("\(current + 1) / \(selection.pictures.count)")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(.black.opacity(0.45), in: Capsule())
-                    }
-                    Spacer()
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(.black.opacity(0.45), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-
-                Spacer()
+        let font = BiliTextStyle.sub12.uiFont(for: sizeCategory)
+        let gap = font.pointSize * (13.3 / 12.0) - font.lineHeight
+        let lines = split(font: font)
+        VStack(spacing: gap) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .biliFont(.sub12)
+                    .foregroundStyle(Bili.ink2(scheme))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.9)
+                    .frame(width: 69, alignment: .center)
             }
         }
-        .statusBarHidden(true)
-        .simultaneousGesture(
-            DragGesture()
-                .onChanged { value in
-                    dragOffset = max(0, value.translation.height)
-                }
-                .onEnded { value in
-                    if value.translation.height > 120 {
-                        dismiss()
-                    } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                            dragOffset = 0
-                        }
-                    }
-                }
-        )
+        .multilineTextAlignment(.center)
+    }
+
+    private func split(font: UIFont) -> [String] {
+        let ns = text as NSString
+        let width: CGFloat = 68
+        let attr = NSAttributedString(string: text, attributes: [.font: font])
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+        let first = CTTypesetterSuggestLineBreak(typesetter, 0, Double(width))
+        guard first > 0, first < ns.length else { return [text] }
+        let head = ns.substring(to: first).trimmingCharacters(in: .whitespaces)
+        let tail = ns.substring(from: first).trimmingCharacters(in: .whitespaces)
+        return [head, tail]
     }
 }

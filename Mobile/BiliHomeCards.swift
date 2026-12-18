@@ -4,6 +4,7 @@ import UIKit
 /// 规格 §3 首页的封面：canvasAlt 占位、不转圈、加载完 0.2s 淡入（不闪白）。
 struct BiliCover: View {
     let url: URL?
+    var fill: Color? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
@@ -11,7 +12,7 @@ struct BiliCover: View {
 
     var body: some View {
         Rectangle()
-            .fill(Bili.canvasAlt(scheme))
+            .fill(fill ?? Bili.canvasAlt(scheme))
             .overlay {
                 if let image {
                     Image(uiImage: image)

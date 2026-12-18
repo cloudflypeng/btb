@@ -1,524 +1,307 @@
 import SwiftUI
 import UIKit
 
+/// 消息页（规格 07）：页头 + 三格入口 + 系统通知与会话行合并流。
 struct MobileMessageView: View {
+    enum Filter: Hashable {
+        case repliesAt
+        case likes
+
+        var title: String {
+            switch self {
+            case .repliesAt: return "回复与@"
+            case .likes: return "收到喜欢"
+            }
+        }
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(MobileRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
+    @State private var filter: Filter?
+    @State private var readIDs = Set<String>()
+    @State private var systemDetail: BiliMessageItem?
+    @State private var showNewFollowers = false
     @State private var selectedSeason: MobileAnimeRoute?
     @State private var isResolvingVideo = false
 
-    private static let olderDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy年M月d日"
-        return formatter
-    }()
+    private var state: BiliMessagesState { model.biliMessages }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if model.hasAccount {
-                tabBar
-                Divider().opacity(0.5)
-            }
             content
         }
-        .background(AppTheme.background(scheme))
+        .background(Bili.canvas(scheme).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $systemDetail) { item in
+            BiliSystemMessagePage(item: item)
+        }
+        .navigationDestination(isPresented: $showNewFollowers) {
+            BiliNewFollowersPage()
+        }
         .navigationDestination(item: $selectedSeason) { route in
             MobileAnimeSeasonView(seasonID: route.seasonID)
         }
-        .task {
-            await model.prepareMessages()
+        .task(id: model.activeAccount?.mid) {
+            if model.hasAccount {
+                await model.loadBiliMessages()
+            }
         }
     }
+
+    // MARK: 页头（高 32，上距 15）
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("消息")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            if let unread = model.messageUnread?.total, unread > 0 {
-                Text("\(unread) 条未读")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(AppTheme.brand)
-            }
-            Spacer()
-            if model.hasAccount {
-                MobileRefreshButton {
-                    Task { await model.refreshMessages() }
+        ZStack {
+            Text(filter?.title ?? "消息")
+                .biliFont(.titleBar)
+                .foregroundStyle(Bili.ink(scheme))
+                .accessibilityAddTraits(.isHeader)
+
+            HStack {
+                if let filter {
+                    Button {
+                        self.filter = nil
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Bili.ink2(scheme))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
+                }
+                Spacer()
+                if model.hasAccount {
+                    moreMenu
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+        .padding(.leading, 4)
+        .padding(.trailing, 1) // 三点中心距屏右 23（原图 393 下中心 x 370）
+        .frame(height: 44)
+        .padding(.top, 9)
+        .padding(.bottom, 2)
     }
 
-    private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(MessageTab.allCases) { tab in
-                    MobileMessageTabChip(
-                        title: tab.title,
-                        icon: tab.icon,
-                        unread: model.messageUnread?.count(for: tab) ?? 0,
-                        isSelected: model.messageTab == tab
-                    ) {
-                        guard model.messageTab != tab else { return }
-                        Task { await model.selectMessageTab(tab) }
+    private var moreMenu: some View {
+        Menu {
+            Button {
+                Task { await model.loadBiliMessages(force: true) }
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+            }
+            if state.system?.isUnread == true, state.systemCursor > 0 {
+                Button {
+                    Task {
+                        let ok = await model.markBiliSystemRead()
+                        model.showToast(ok ? "已全部标为已读" : "操作失败，请重试")
                     }
+                } label: {
+                    Label("全部标为已读", systemImage: "checkmark.circle")
                 }
             }
-            .padding(.horizontal, 16)
+        } label: {
+            BiliVerticalDots()
+                .foregroundStyle(Bili.ink2(scheme))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .padding(.bottom, 9)
+        .accessibilityLabel("更多操作")
     }
+
+    // MARK: 正文
 
     @ViewBuilder
     private var content: some View {
         if !model.hasAccount {
-            GeometryReader { geo in
-                ScrollView {
-                    MobileLoginGate(
-                        icon: "bell",
-                        title: "登录后查看消息",
-                        message: "回复、@、点赞和系统通知都会显示在这里"
-                    )
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
-                }
-                .scrollIndicators(.hidden)
-                .refreshable {
-                    await model.refreshMessages()
-                }
-            }
-        } else {
             ScrollView {
-                VStack(spacing: 0) {
-                    switch model.messageTab {
-                    case .replies:
-                        repliesContent
-                    case .ats:
-                        atsContent
-                    case .likes:
-                        likesContent
-                    case .system:
-                        systemContent
-                    }
+                BiliMessageStateView(
+                    icon: "bubble.left.and.bubble.right",
+                    title: "登录后查看消息",
+                    message: "登录后可同步回复、点赞和关注",
+                    actionTitle: "登录"
+                ) {
+                    model.presentLogin()
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, minHeight: 520)
             }
             .scrollIndicators(.hidden)
-            .refreshable {
-                await model.refreshMessages()
+        } else if state.isLoading && state.items.isEmpty && state.system == nil && state.error == nil {
+            messageScroll {
+                if filter == nil { entriesPlaceholder }
+                BiliMessageSkeleton()
             }
-        }
-    }
-
-    @ViewBuilder
-    private var repliesContent: some View {
-        let feed = model.messageReplies
-        if let error = feed.error {
-            MobileErrorBanner(text: error) {
-                Task { await model.refreshMessages() }
-            }
-        }
-        if feed.isLoading && feed.items.isEmpty {
-            loadingHint
-        } else if feed.items.isEmpty {
-            if feed.error == nil {
-                MobileEmptyState(
-                    icon: MessageTab.replies.icon,
-                    title: MessageTab.replies.emptyTitle,
-                    message: MessageTab.replies.emptyMessage
-                )
-            }
-        } else {
-            ForEach(feed.items) { entry in
-                replyRow(entry)
-            }
-            footer(
-                isLoading: feed.isLoading || feed.isLoadingMore,
-                hasMore: feed.hasMore,
-                failed: feed.failed,
-                endText: "没有更多回复了"
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var atsContent: some View {
-        let feed = model.messageAts
-        if let error = feed.error {
-            MobileErrorBanner(text: error) {
-                Task { await model.refreshMessages() }
-            }
-        }
-        if feed.isLoading && feed.items.isEmpty {
-            loadingHint
-        } else if feed.items.isEmpty {
-            if feed.error == nil {
-                MobileEmptyState(
-                    icon: MessageTab.ats.icon,
-                    title: MessageTab.ats.emptyTitle,
-                    message: MessageTab.ats.emptyMessage
-                )
-            }
-        } else {
-            ForEach(feed.items) { entry in
-                atRow(entry)
-            }
-            footer(
-                isLoading: feed.isLoading || feed.isLoadingMore,
-                hasMore: feed.hasMore,
-                failed: feed.failed,
-                endText: "没有更多 @ 消息了"
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var likesContent: some View {
-        let feed = model.messageLikes
-        if let error = feed.error {
-            MobileErrorBanner(text: error) {
-                Task { await model.refreshMessages() }
-            }
-        }
-        if feed.isLoading && feed.items.isEmpty {
-            loadingHint
-        } else if feed.items.isEmpty {
-            if feed.error == nil {
-                MobileEmptyState(
-                    icon: MessageTab.likes.icon,
-                    title: MessageTab.likes.emptyTitle,
-                    message: MessageTab.likes.emptyMessage
-                )
-            }
-        } else {
-            ForEach(feed.items) { entry in
-                likeRow(entry)
-            }
-            footer(
-                isLoading: feed.isLoading || feed.isLoadingMore,
-                hasMore: feed.hasMore,
-                failed: feed.failed,
-                endText: "没有更多点赞了"
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var systemContent: some View {
-        let feed = model.messageSystem
-        if let error = feed.error {
-            MobileErrorBanner(text: error) {
-                Task { await model.refreshMessages() }
-            }
-        }
-        if feed.isLoading && feed.items.isEmpty {
-            loadingHint
-        } else if feed.items.isEmpty {
-            if feed.error == nil {
-                MobileEmptyState(
-                    icon: MessageTab.system.icon,
-                    title: MessageTab.system.emptyTitle,
-                    message: MessageTab.system.emptyMessage
-                )
-            }
-        } else {
-            ForEach(feed.items) { message in
-                systemRow(message)
-            }
-            footer(
-                isLoading: feed.isLoading || feed.isLoadingMore,
-                hasMore: feed.hasMore,
-                failed: feed.failed,
-                endText: "没有更多通知了"
-            )
-        }
-    }
-
-    private var loadingHint: some View {
-        ProgressView()
-            .tint(AppTheme.brand)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 80)
-    }
-
-    private func footer(isLoading: Bool, hasMore: Bool, failed: Bool, endText: String) -> some View {
-        InfiniteScrollFooter(
-            isLoading: isLoading,
-            hasMore: hasMore,
-            failed: failed,
-            endText: endText
-        ) {
-            Task { await model.loadMoreMessages() }
-        }
-    }
-
-    private func replyRow(_ entry: MessageReplyEntry) -> some View {
-        let item = entry.item
-        return messageCard(
-            unread: isUnread(entry.replyTime, lastViewAt: model.messageReplies.lastViewAt),
-            destination: item?.destination
-        ) {
-            HStack(alignment: .top, spacing: 11) {
-                AvatarView(url: entry.user?.avatarURL, size: 40)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        Text(entry.user?.displayName ?? "B站用户")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(1)
-                        Text("回复了你的\(item?.businessLabel ?? "评论")")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        Text(relativeTime(entry.replyTime))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(AppTheme.tertiary(scheme))
-                    }
-
-                    let content = item?.displayContent ?? ""
-                    if !content.isEmpty {
-                        Text(content)
-                            .font(.system(size: 13))
-                            .lineSpacing(2)
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text("对方回复了你的内容")
-                            .font(.system(size: 13))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                    }
-
-                    let snippet = item?.sourceSnippet ?? ""
-                    if !snippet.isEmpty {
-                        sourceChip(snippet)
-                    }
-
-                    if let imageURL = item?.imageURL {
-                        RemoteImage(url: imageURL)
-                            .frame(width: 112, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
+        } else if let error = state.error, state.items.isEmpty && state.system == nil {
+            messageScroll {
+                BiliMessageStateView(
+                    icon: "exclamationmark.triangle",
+                    title: error,
+                    message: nil,
+                    actionTitle: "重试"
+                ) {
+                    Task { await model.loadBiliMessages(force: true) }
                 }
+                .padding(.top, 120)
             }
-        }
-    }
-
-    private func atRow(_ entry: MessageAtEntry) -> some View {
-        let item = entry.item
-        return messageCard(
-            unread: isUnread(entry.atTime, lastViewAt: model.messageAts.lastViewAt),
-            destination: item?.destination
-        ) {
-            HStack(alignment: .top, spacing: 11) {
-                AvatarView(url: entry.user?.avatarURL, size: 40)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        Text(entry.user?.displayName ?? "B站用户")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(1)
-                        Text("在\(item?.businessLabel ?? "内容")中提到了你")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        Text(relativeTime(entry.atTime))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(AppTheme.tertiary(scheme))
-                    }
-
-                    let content = item?.displayContent ?? ""
-                    if !content.isEmpty {
-                        Text(content)
-                            .font(.system(size: 13))
-                            .lineSpacing(2)
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    let snippet = item?.sourceSnippet ?? ""
-                    if !snippet.isEmpty {
-                        sourceChip(snippet)
-                    }
+        } else {
+            let rows = visibleRows
+            if rows.isEmpty {
+                messageScroll {
+                    if filter == nil { entries }
+                    BiliMessageStateView(
+                        icon: "bell.slash",
+                        title: "还没有新消息",
+                        message: "有人回复、@你或点赞时会出现在这里",
+                        actionTitle: nil,
+                        action: nil
+                    )
+                    .padding(.top, 90)
                 }
-            }
-        }
-    }
-
-    private func likeRow(_ entry: MessageLikeEntry) -> some View {
-        let item = entry.item
-        return messageCard(
-            unread: isUnread(entry.likeTime, lastViewAt: model.messageLikes.lastViewAt),
-            destination: item?.destination
-        ) {
-            HStack(alignment: .top, spacing: 11) {
-                AvatarView(url: entry.primaryUser?.avatarURL, size: 40)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        Text(likeSummary(entry))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(1)
-                        Text("赞了你的\(item?.businessLabel ?? "内容")")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        Text(relativeTime(entry.likeTime))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(AppTheme.tertiary(scheme))
+            } else {
+                messageScroll {
+                    if filter == nil {
+                        entries
+                        systemRow
                     }
-
-                    let content = item?.displayContent ?? ""
-                    if !content.isEmpty {
-                        Text(content)
-                            .font(.system(size: 13))
-                            .lineSpacing(2)
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-        }
-    }
-
-    private func systemRow(_ message: SystemMessage) -> some View {
-        let destination = message.webURL.map { MessageDestination.external($0) }
-        return messageCard(unread: false, destination: destination) {
-            HStack(alignment: .top, spacing: 11) {
-                ZStack {
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(AppTheme.brand)
-                    if let cover = message.coverURL {
-                        AsyncImage(url: cover) { phase in
-                            if case .success(let image) = phase {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Color.clear
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { item in
+                            BiliMessageRow(
+                                item: item,
+                                isUnread: isUnread(item),
+                                showsDivider: item.id != rows.last?.id
+                            ) {
+                                open(item)
                             }
                         }
-                        .padding(5)
-                    }
-                }
-                .frame(width: 40, height: 40)
-                .background(AppTheme.chip(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        Text(message.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "系统通知")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(1)
-                        if message.isStation == 1 {
-                            Text("站内信")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(AppTheme.secondary(scheme))
-                                .padding(.horizontal, 6)
-                                .frame(height: 16)
-                                .background(AppTheme.chip(scheme), in: Capsule())
-                        }
-                        Spacer(minLength: 6)
-                        Text(systemTime(message.timeAt))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(AppTheme.tertiary(scheme))
-                    }
-
-                    let body = message.bodyText
-                    if !body.isEmpty {
-                        Text(body)
-                            .font(.system(size: 12.5))
-                            .lineSpacing(2)
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                            .lineLimit(5)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
         }
     }
 
-    private func messageCard<Content: View>(
-        unread: Bool,
-        destination: MessageDestination?,
-        @ViewBuilder content: () -> Content
+    private var visibleRows: [BiliMessageItem] {
+        switch filter {
+        case .none:
+            return state.items
+        case .repliesAt:
+            return state.items.filter { $0.kind == .reply || $0.kind == .at }
+        case .likes:
+            return state.items.filter { $0.kind == .like }
+        }
+    }
+
+    private func isUnread(_ item: BiliMessageItem) -> Bool {
+        item.isUnread && !readIDs.contains(item.id)
+    }
+
+    private func messageScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                content()
+            }
+        }
+        .scrollIndicators(.hidden)
+        .refreshable {
+            await model.loadBiliMessages(force: true)
+        }
+        .tint(Bili.pink)
+    }
+
+    // MARK: 三格入口（高 101）
+
+    private var entries: some View {
+        HStack(spacing: 0) {
+            entryButton(symbol: "bubble.left.fill", tint: Color(hex: 0x74D5AA), title: "回复与@", label: "回复与@") {
+                filter = .repliesAt
+            }
+            entryButton(symbol: "hand.thumbsup.fill", tint: Bili.pink, title: "收到喜欢", label: "收到喜欢") {
+                filter = .likes
+            }
+            entryButton(symbol: "person.fill", tint: Color(hex: 0x6AC4ED), title: "新增粉丝", label: "新增粉丝") {
+                showNewFollowers = true
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 16)
+        .padding(.bottom, 9)
+        .frame(height: 91, alignment: .top)
+    }
+
+    private var entriesPlaceholder: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { _ in
+                VStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Bili.canvasAlt(scheme))
+                        .frame(width: 44, height: 44)
+                    BiliMessageSkeletonBar(width: 48, height: 12)
+                }
+                .frame(width: 113)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 16)
+        .padding(.bottom, 9)
+        .frame(height: 91, alignment: .top)
+    }
+
+    private func entryButton(
+        symbol: String,
+        tint: Color,
+        title: String,
+        label: String,
+        action: @escaping () -> Void
     ) -> some View {
-        let card = HStack(alignment: .top, spacing: 8) {
-            content()
-            Spacer(minLength: 2)
-            VStack(spacing: 8) {
-                if unread {
-                    Circle()
-                        .fill(AppTheme.brand)
-                        .frame(width: 7, height: 7)
-                }
-                if let destination {
-                    Image(systemName: destination.isExternalLink ? "arrow.up.right" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(AppTheme.tertiary(scheme))
-                }
+        Button(action: action) {
+            VStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Bili.entryFill(scheme))
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        Image(systemName: symbol)
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(tint)
+                    }
+                Text(title)
+                    .biliFont(.tag12)
+                    .foregroundStyle(Bili.ink(scheme))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .padding(.top, 4)
+            .frame(width: 113)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) {
-            Divider()
-                .opacity(0.5)
-                .padding(.leading, 51)
-        }
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
+    }
 
-        return Group {
-            if let destination {
-                Button {
-                    open(destination)
-                } label: {
-                    card
-                }
-                .buttonStyle(.plain)
-            } else {
-                card
+    // MARK: 系统通知行（列表首行）
+
+    @ViewBuilder
+    private var systemRow: some View {
+        if let system = state.system {
+            BiliMessageRow(
+                item: system,
+                isUnread: system.isUnread,
+                showsDivider: !visibleRows.isEmpty
+            ) {
+                systemDetail = system
             }
         }
     }
 
-    private func sourceChip(_ text: String) -> some View {
-        Text("原内容：\(text)")
-            .font(.system(size: 11.5))
-            .foregroundStyle(AppTheme.tertiary(scheme))
-            .lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    // MARK: 打开
 
-    private func likeSummary(_ entry: MessageLikeEntry) -> String {
-        let users = entry.users ?? []
-        let names = users.prefix(3).map(\.displayName)
-        guard !names.isEmpty else { return "有人" }
-        var text = names.joined(separator: "、")
-        if let count = entry.counts, count > names.count {
-            text += " 等 \(count) 人"
+    private func open(_ item: BiliMessageItem) {
+        readIDs.insert(item.id)
+        guard let destination = item.destination else {
+            model.showToast("暂无可打开的内容")
+            return
         }
-        return text
-    }
-
-    private func open(_ destination: MessageDestination) {
         switch destination {
         case .video(let bvid):
             router.open(VideoItem(bvid: bvid))
@@ -539,76 +322,283 @@ struct MobileMessageView: View {
             UIApplication.shared.open(url)
         }
     }
-
-    private func isUnread(_ timestamp: Int64?, lastViewAt: Int64) -> Bool {
-        guard let timestamp, lastViewAt > 0 else { return false }
-        return timestamp > lastViewAt
-    }
-
-    private func relativeTime(_ timestamp: Int64?) -> String {
-        guard let timestamp, timestamp > 0 else { return "" }
-        let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
-        let seconds = Date().timeIntervalSince(date)
-        if seconds < 60 { return "刚刚" }
-        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
-        if seconds < 86400 { return "\(Int(seconds / 3600)) 小时前" }
-        if seconds < 86400 * 7 { return "\(Int(seconds / 86400)) 天前" }
-        return Self.olderDateFormatter.string(from: date)
-    }
-
-    private func systemTime(_ text: String?) -> String {
-        guard let text, !text.isEmpty else { return "" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        if let date = formatter.date(from: text) {
-            return relativeTime(Int64(date.timeIntervalSince1970))
-        }
-        return String(text.prefix(16))
-    }
 }
 
-private struct MobileMessageTabChip: View {
-    let title: String
-    let icon: String
-    let unread: Int
-    let isSelected: Bool
+// MARK: - 会话行（行高 66）
+
+private struct BiliMessageRow: View {
+    let item: BiliMessageItem
+    let isUnread: Bool
+    let showsDivider: Bool
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                if unread > 0 {
-                    Text(unread > 99 ? "99+" : "\(unread)")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 15, minHeight: 15)
-                        .background(AppTheme.brand, in: Capsule())
+            HStack(alignment: .center, spacing: 0) {
+                avatar
+                    .padding(.leading, 14)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.name)
+                            .biliFont(.rowName(isUnread))
+                            .foregroundStyle(isUnread ? Bili.pink : Bili.ink(scheme))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(BiliFormat.relativeTime(item.time))
+                            .biliFont(.sub12)
+                            .foregroundStyle(Bili.ink3(scheme))
+                            .lineLimit(1)
+                    }
+                    .frame(height: 20)
+                    Text(item.summary)
+                        .biliFont(.summary13)
+                        .foregroundStyle(Bili.ink2(scheme))
+                        .lineLimit(1)
+                        .frame(height: 18, alignment: .leading)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 16)
+            }
+            .frame(height: 66)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if showsDivider {
+                    Rectangle()
+                        .fill(Bili.line(scheme))
+                        .frame(height: 0.5)
+                        .padding(.leading, 66)
                 }
             }
-            .foregroundStyle(isSelected ? AppTheme.selectedText(scheme) : AppTheme.text(scheme))
-            .padding(.horizontal, 11)
-            .frame(height: 32)
-            .background(
-                isSelected ? AppTheme.selected(scheme) : AppTheme.chip(scheme),
-                in: Capsule()
-            )
-            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if item.kind == .system {
+            Circle()
+                .fill(Bili.pink)
+                .frame(width: 40, height: 40)
+                .overlay {
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(.white)
+                }
+                .accessibilityHidden(true)
+        } else {
+            BiliCover(url: item.avatarURL, fill: Bili.skeletonFill(scheme))
+                .frame(width: 40, height: 40)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var accessibilityText: String {
+        let time: String
+        if item.time > 0 {
+            let date = Date(timeIntervalSince1970: TimeInterval(item.time))
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "zh_CN")
+            f.dateFormat = "M月d日 HH:mm"
+            time = f.string(from: date)
+        } else {
+            time = ""
+        }
+        var parts: [String] = []
+        if isUnread { parts.append("未读") }
+        parts.append(item.name)
+        parts.append(item.summary)
+        if !time.isEmpty { parts.append(time) }
+        return parts.joined(separator: "，")
     }
 }
 
-private extension MessageDestination {
-    var isExternalLink: Bool {
-        if case .external = self { return true }
-        return false
+// MARK: - 骨架
+
+private struct BiliMessageSkeleton: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<6, id: \.self) { _ in
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(Bili.skeletonFill(scheme))
+                        .frame(width: 40, height: 40)
+                    VStack(alignment: .leading, spacing: 8) {
+                        BiliMessageSkeletonBar(width: 132, height: 14)
+                        BiliMessageSkeletonBar(width: 215, height: 14)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 66)
+            }
+        }
+    }
+}
+
+private struct BiliMessageSkeletonBar: View {
+    let width: CGFloat
+    let height: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Bili.skeletonFill(scheme))
+            .frame(width: width, height: height)
+    }
+}
+
+// MARK: - 状态（空 / 错 / 未登录）
+
+struct BiliMessageStateView: View {
+    let icon: String
+    let title: String
+    let message: String?
+    let actionTitle: String?
+    let action: (() -> Void)?
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 32, weight: .regular))
+                .foregroundStyle(Bili.ink3(scheme))
+                .frame(height: 40)
+            Text(title)
+                .biliFont(.rowName(false))
+                .foregroundStyle(Bili.ink2(scheme))
+            if let message {
+                Text(message)
+                    .biliFont(.sub12)
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .multilineTextAlignment(.center)
+            }
+            if let actionTitle, let action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .biliFont(.tag13)
+                        .foregroundStyle(.white)
+                        .frame(width: 88, height: 32)
+                        .background(Bili.pink, in: Capsule())
+                        .frame(width: 88, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32)
+    }
+}
+
+// MARK: - 系统通知轻量页
+
+private struct BiliSystemMessagePage: View {
+    let item: BiliMessageItem
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("系统通知")
+                    .biliFont(.pageTitle)
+                    .foregroundStyle(Bili.ink(scheme))
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Bili.ink2(scheme))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 44)
+            .padding(.top, 9)
+            .padding(.bottom, 2)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let title = item.systemTitle, !title.isEmpty {
+                        Text(title)
+                            .biliFont(.pageTitle)
+                            .foregroundStyle(Bili.ink(scheme))
+                    }
+                    Text(item.summary)
+                        .biliFont(.postBody)
+                        .foregroundStyle(Bili.ink(scheme))
+                        .lineSpacing(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(Bili.canvas(scheme).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+// MARK: - 新增粉丝（入口位 + 空态页，规格 §5）
+
+private struct BiliNewFollowersPage: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("新增粉丝")
+                    .biliFont(.pageTitle)
+                    .foregroundStyle(Bili.ink(scheme))
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Bili.ink2(scheme))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 44)
+            .padding(.top, 9)
+            .padding(.bottom, 2)
+
+            BiliMessageStateView(
+                icon: "person.2",
+                title: "暂无新增粉丝",
+                message: "在「我的 · 粉丝」可以看到完整粉丝列表",
+                actionTitle: nil,
+                action: nil
+            )
+            .padding(.top, 160)
+            Spacer(minLength: 0)
+        }
+        .background(Bili.canvas(scheme).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 }

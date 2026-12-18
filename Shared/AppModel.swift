@@ -315,6 +315,18 @@ final class AppModel {
     var messageUnreadRequest = UUID()
     var messageRequest = UUID()
 
+    // 第二批：消息合并流、动态两段、最常访问
+    var biliMessages = BiliMessagesState()
+    var biliMessageRequest = UUID()
+    var biliDynamicVideo = BiliDynamicFeedState()
+    var biliDynamicFollow = BiliDynamicFeedState()
+    var biliDynamicVideoRequest = UUID()
+    var biliDynamicFollowRequest = UUID()
+    var biliFrequentUPs: [FollowingUP] = []
+    var biliFrequentLoaded = false
+    var biliFrequentLoading = false
+    var biliFrequentRequest = UUID()
+
     var activeUPMid: Int64?
     var activeUP: UPProfile?
     var upVideos: [VideoItem] = []

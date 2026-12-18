@@ -26,6 +26,7 @@ struct DynamicAuthor: Hashable {
     let pubAction: String
     let isFollowing: Bool
     let isTop: Bool
+    let pubTs: Int64
 }
 
 struct DynamicPicture: Identifiable, Hashable {
@@ -41,6 +42,7 @@ struct DynamicVideoAttachment: Hashable {
     let coverURL: URL?
     let durationText: String
     let playText: String
+    let danmakuText: String
     let desc: String
 }
 
@@ -108,6 +110,9 @@ struct DynamicCard: Identifiable, Hashable {
     var commentCount: Int
     var forwardCount: Int
     var isLiked: Bool
+    /// 图文（opus）动态的标题与正文，分开保存，避免正文回退成标题（§4.2）。
+    var opusTitle: String = ""
+    var opusSummary: String = ""
 
     var stats: DynamicStats {
         DynamicStats(
@@ -400,6 +405,10 @@ enum DynamicModelParser {
         let author = author(from: modules.author)
         let text = text(from: modules.dynamic)
         let attachment = attachment(from: modules.dynamic?.major)
+        let opus = modules.dynamic?.major?.opus
+        let opusTitle = opus?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let opusSummary = nodesText(opus?.summary?.richTextNodes)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachment.isEmpty else { return nil }
 
         let stats = modules.stat
@@ -416,7 +425,9 @@ enum DynamicModelParser {
             likeCount: stats?.like?.count ?? 0,
             commentCount: stats?.comment?.count ?? 0,
             forwardCount: stats?.forward?.count ?? 0,
-            isLiked: stats?.like?.status == true
+            isLiked: stats?.like?.status == true,
+            opusTitle: opusTitle,
+            opusSummary: opusSummary
         )
     }
 
@@ -440,7 +451,8 @@ enum DynamicModelParser {
             pubTime: raw?.pubTime ?? "",
             pubAction: raw?.pubAction ?? "",
             isFollowing: raw?.following ?? false,
-            isTop: raw?.isTop ?? false
+            isTop: raw?.isTop ?? false,
+            pubTs: Int64(raw?.pubTs ?? "") ?? 0
         )
     }
 
@@ -477,6 +489,7 @@ enum DynamicModelParser {
                 coverURL: MediaURL.normalize(archive.cover),
                 durationText: archive.durationText ?? "",
                 playText: archive.stat?.play ?? "",
+                danmakuText: archive.stat?.danmaku ?? "",
                 desc: archive.desc ?? ""
             )
         }

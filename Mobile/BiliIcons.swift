@@ -266,6 +266,17 @@ struct BiliHexGearIcon: View {
     }
 }
 
+/// 竖排 3 点（07 页头、卡片头 ⋮）：点径 3.3、总高 15（墨迹与原图 3.3×15.0 一致）。
+struct BiliVerticalDots: View {
+    var body: some View {
+        VStack(spacing: 2.55) {
+            Circle().frame(width: 3.3, height: 3.3)
+            Circle().frame(width: 3.3, height: 3.3)
+            Circle().frame(width: 3.3, height: 3.3)
+        }
+    }
+}
+
 /// 播放进度条头部的小电视抓手：14×10，白底粉边圆角 3。
 struct BiliTvHandle: View {
     var body: some View {
