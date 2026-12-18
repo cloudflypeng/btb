@@ -33,10 +33,11 @@ extension AppModel {
         }
     }
 
-    func presentLogin() {
+    func presentLogin(reason: String? = nil) {
         qrPayload = nil
         loginState = .idle
         resetSMSLogin()
+        loginNotice = reason
         isLoginSheetPresented = true
     }
 

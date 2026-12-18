@@ -1,134 +1,277 @@
 import SwiftUI
 
+/// 排行榜页（批次三规格 §2）：页头 + 顶部分类行（综合热门 / 每周必看 / 入站必刷）
+/// + 前三名徽章大图行 + 4 名以后普通行 + 底部「全部上榜视频」就地追加。
 struct MobileRankingView: View {
+    /// 分区榜：传入分区时按分区 rid 取榜；nil 为综合热门。
+    var partition: LandingPartition? = nil
+
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
 
+    @State private var selection: RankingCategory = .hot
+    @State private var videos: [VideoItem] = []
+    @State private var visibleCount = 13
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var showMore = false
+
+    enum RankingCategory: Hashable {
+        case hot
+        case weekly
+        case inflow
+    }
+
+    private var title: String {
+        partition?.name ?? "排行榜"
+    }
+
+    private let batchSize = 10
+
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().opacity(0.5)
+            categoryRow
             content
         }
-        .background(AppTheme.background(scheme))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Bili.canvas(scheme).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .hidesMobileTabBar()
-        .task {
-            await model.loadDiscoverRanking()
+        .task(id: partition?.rid ?? 0) {
+            await load()
+        }
+        .navigationDestination(isPresented: $showMore) {
+            MobileWeeklyView()
         }
     }
 
+    // MARK: 页头
+
     private var header: some View {
-        MobilePushedHeader(
-            title: "排行榜",
-            subtitle: model.discoverRanking.isEmpty ? nil : "\(model.discoverRanking.count) 个视频",
-            onBack: { dismiss() }
-        ) {
-            MobileRefreshButton(disabled: model.isLoadingDiscoverRanking) {
-                Task { await model.loadDiscoverRanking(force: true) }
+        MobileLandingHeader(title: title, onBack: { dismiss() })
+    }
+
+    // MARK: 顶部分类行（左对齐）
+
+    private var categoryRow: some View {
+        MobileLandingCategoryRow(
+            items: [
+                (value: RankingCategory.hot, title: "综合热门"),
+                (value: RankingCategory.weekly, title: "每周必看"),
+                (value: RankingCategory.inflow, title: "入站必刷"),
+            ],
+            selection: $selection
+        ) { value in
+            switch value {
+            case .hot:
+                selection = .hot
+            case .weekly:
+                // 「每周必看」直接打开每周必看页。
+                showMore = true
+            case .inflow:
+                selection = .inflow
             }
         }
     }
 
+    // MARK: 内容
+
     @ViewBuilder
     private var content: some View {
+        if selection == .inflow {
+            MobileLandingStateView(
+                icon: "chart.bar.xaxis",
+                title: LandingCopy.rankingEmptyTitle,
+                subtitle: LandingCopy.rankingEmptyAction
+            )
+            .padding(.top, 40)
+        } else if isLoading && videos.isEmpty {
+            skeleton
+        } else if let errorMessage, videos.isEmpty {
+            MobileLandingErrorView {
+                Task { await load() }
+            }
+        } else if videos.isEmpty {
+            MobileLandingStateView(
+                icon: "chart.bar.xaxis",
+                title: LandingCopy.rankingEmptyTitle,
+                subtitle: LandingCopy.rankingEmptyAction
+            )
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         ScrollView {
-            LazyVStack(spacing: 4) {
-                if let error = model.discoverRankingError {
-                    MobileErrorBanner(text: error) {
-                        Task { await model.loadDiscoverRanking(force: true) }
+            LazyVStack(spacing: 0) {
+                ForEach(Array(videos.prefix(visibleCount).enumerated()), id: \.element.id) { index, video in
+                    if index < 3 {
+                        topRow(rank: index + 1, video: video)
+                    } else {
+                        normalRow(video: video)
                     }
-                    .padding(.bottom, 6)
+                    Bili.line(scheme)
+                        .frame(height: 0.5)
+                        .padding(.leading, 16)
                 }
 
-                if model.isLoadingDiscoverRanking && model.discoverRanking.isEmpty {
-                    ProgressView()
-                        .tint(AppTheme.brand)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
-                } else if model.discoverRanking.isEmpty {
-                    if model.discoverRankingError == nil {
-                        MobileEmptyState(
-                            icon: "chart.bar.xaxis",
-                            title: "暂无排行榜",
-                            message: "稍后刷新试试"
-                        )
+                if visibleCount < videos.count {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            visibleCount = min(videos.count, visibleCount + batchSize)
+                        }
+                    } label: {
+                        Text(LandingCopy.rankingMoreTitle)
+                            .biliFont(.caption)
+                            .foregroundStyle(Bili.ink3(scheme))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .contentShape(Rectangle())
                     }
-                } else {
-                    ForEach(Array(model.discoverRanking.enumerated()), id: \.element.id) { index, video in
-                        MobileVideoLink(video: video) {
-                            MobileRankingRow(video: video, rank: index + 1)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(LandingCopy.rankingMoreTitle)
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .refreshable {
+            await load()
+        }
+    }
+
+    // MARK: 行样式
+
+    /// 前三名：徽章 + 160×90 封面。
+    private func topRow(rank: Int, video: VideoItem) -> some View {
+        MobileVideoLink(video: video) {
+            HStack(alignment: .center, spacing: 8) {
+                rankBadge(rank)
+                RemoteImage(url: video.coverURL)
+                    .frame(width: 160, height: 90)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(video.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Bili.ink(scheme))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 8) {
+                        Text(video.ownerName)
+                            .lineLimit(1)
+                        Text(video.viewText)
+                    }
+                    .biliFont(.meta, numeric: true)
+                    .foregroundStyle(Bili.ink3(scheme))
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+    }
+
+    /// 4 名以后：104×59 封面 + 标题 + 「UP 名 · 播放量」。
+    private func normalRow(video: VideoItem) -> some View {
+        MobileVideoLink(video: video) {
+            HStack(alignment: .top, spacing: 10) {
+                RemoteImage(url: video.coverURL)
+                    .frame(width: 104, height: 59)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(video.title)
+                        .biliFont(.gridTitle)
+                        .foregroundStyle(Bili.ink(scheme))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("\(video.ownerName) · \(video.viewText)")
+                        .biliFont(.meta, numeric: true)
+                        .foregroundStyle(Bili.ink3(scheme))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private func rankBadge(_ rank: Int) -> some View {
+        Text("\(rank)")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(
+                rank == 1 ? Bili.pink : (rank == 2 ? Color(hex: 0xFF7F24) : Color(hex: 0x3EA6FF)),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+    }
+
+    private var skeleton: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                ForEach(0..<3, id: \.self) { _ in
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Bili.skeletonFill(scheme))
+                            .frame(width: 20, height: 20)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Bili.skeletonFill(scheme))
+                            .frame(width: 160, height: 90)
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkeletonBar(height: 16)
+                            SkeletonBar(width: 90, height: 12)
+                        }
+                    }
+                }
+                ForEach(0..<5, id: \.self) { _ in
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Bili.skeletonFill(scheme))
+                            .frame(width: 104, height: 59)
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkeletonBar(height: 14)
+                            SkeletonBar(width: 120, height: 12)
                         }
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
         }
         .scrollIndicators(.hidden)
-        .refreshable {
-            await model.loadDiscoverRanking(force: true)
-        }
+        .skeletonPulse()
     }
-}
 
-private struct MobileRankingRow: View {
-    let video: VideoItem
-    let rank: Int
+    // MARK: 加载
 
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text("\(rank)")
-                .font(.system(size: 17, weight: .bold, design: .rounded))
-                .foregroundStyle(rank <= 3 ? AppTheme.brand : AppTheme.tertiary(scheme))
-                .frame(width: 27, alignment: .leading)
-
-            RemoteImage(url: video.coverURL)
-                .frame(width: 118, height: 66)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(alignment: .bottomTrailing) {
-                    if !video.durationText.isEmpty {
-                        Text(video.durationText)
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .frame(height: 16)
-                            .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                            .padding(5)
-                    }
-                }
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(video.title)
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                HStack(spacing: 5) {
-                    Text(video.ownerName)
-                        .lineLimit(1)
-                    if !video.viewText.isEmpty {
-                        Text("· \(video.viewText)观看")
-                            .lineLimit(1)
-                    }
-                    if !video.publishedAgoText.isEmpty {
-                        Text("· \(video.publishedAgoText)")
-                            .lineLimit(1)
-                    }
-                }
-                .font(.system(size: 11.5))
-                .foregroundStyle(AppTheme.secondary(scheme))
-            }
-
-            Spacer(minLength: 0)
+    private func load() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let items = try await LandingAPI.rankingVideos(
+                core: model.core,
+                rid: partition?.rid ?? 0
+            )
+            videos = items
+            visibleCount = 13
+        } catch {
+            videos = []
+            errorMessage = LandingCopy.errorTitle
         }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
     }
 }

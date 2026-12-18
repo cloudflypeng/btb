@@ -472,6 +472,8 @@ final class AppModel {
     var isTheaterActive = false
 
     var isLoginSheetPresented = false
+    /// 触发登录时带上的提示语，显示在登录页顶部一行。
+    var loginNotice: String?
     var qrPayload: QRPayload?
     var loginState: LoginState = .idle
 

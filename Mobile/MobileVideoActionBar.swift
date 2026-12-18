@@ -99,7 +99,7 @@ struct MobileVideoActionBar: View {
     private var favoriteMenu: some View {
         Menu {
             if !model.hasAccount {
-                Button("登录后收藏") { model.presentLogin() }
+                Button("登录后收藏") { model.presentLogin(reason: LoginCopy.syncFavoritesAndHistory) }
             } else if model.favoriteFolders.isEmpty {
                 Button("加载收藏夹…") { Task { await model.loadPlaylists(force: true) } }
             } else {

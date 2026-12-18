@@ -291,7 +291,7 @@ struct MobilePlayerView: View {
             if model.hasAccount {
                 Task { await model.toggleFollow() }
             } else {
-                model.presentLogin()
+                model.presentLogin(reason: LoginCopy.followUP)
             }
         } label: {
             HStack(spacing: 3) {

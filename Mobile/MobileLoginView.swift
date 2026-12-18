@@ -60,6 +60,11 @@ struct MobileLoginView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    if let notice = model.loginNotice {
+                        Text(notice)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Bili.ink2(scheme))
+                    }
                     if !model.accounts.isEmpty {
                         accountSection
                         Divider()

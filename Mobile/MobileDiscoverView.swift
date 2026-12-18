@@ -18,6 +18,7 @@ struct MobileDiscoverView: View {
     @State private var showSearch = false
     @State private var showLive = false
     @State private var showAnime = false
+    @State private var showPush = false
     @State private var route: MobileDiscoverRoute?
 
     private let entryColumns = [
@@ -50,6 +51,9 @@ struct MobileDiscoverView: View {
         }
         .navigationDestination(isPresented: $showAnime) {
             MobileAnimeView()
+        }
+        .navigationDestination(isPresented: $showPush) {
+            MobilePushLandingView()
         }
         .navigationDestination(item: $route) { route in
             switch route {
@@ -207,6 +211,15 @@ struct MobileDiscoverView: View {
                 iconColor: Bili.blue(scheme)
             ) {
                 showAnime = true
+            }
+            rowDivider
+            discoverRow(
+                title: "推送",
+                subtitle: "内容更新与系统提醒",
+                icon: "bell",
+                iconColor: Bili.pink
+            ) {
+                showPush = true
             }
         }
         .background(Bili.canvasAlt(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))

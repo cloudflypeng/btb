@@ -28,7 +28,7 @@ struct MobileUploadsView: View {
     var body: some View {
         Group {
             if !model.hasAccount {
-                MobileLoginPrompt(title: "登录后查看投稿", message: "登录后可以管理你发布的视频。")
+                MobileLoginPrompt(title: "登录后查看投稿", message: LoginCopy.publish)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 16) {
@@ -100,7 +100,7 @@ struct MobileHistoryView: View {
     var body: some View {
         Group {
             if !model.hasAccount {
-                MobileLoginPrompt(title: "登录后查看历史", message: "登录后可以同步你的观看记录。")
+                MobileLoginPrompt(title: "登录后查看历史", message: LoginCopy.syncFavoritesAndHistory)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 16) {
@@ -348,7 +348,7 @@ struct MobilePlaylistsView: View {
     var body: some View {
         Group {
             if !model.hasAccount {
-                MobileLoginPrompt(title: "登录后查看收藏", message: "登录后可以浏览你的收藏夹与播放列表。")
+                MobileLoginPrompt(title: "登录后查看收藏", message: LoginCopy.syncFavoritesAndHistory)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
@@ -891,7 +891,7 @@ struct MobileFollowingView: View {
     var body: some View {
         Group {
             if !model.hasAccount {
-                MobileLoginPrompt(title: "登录后查看关注", message: "登录后可以看到你关注的 UP 主。")
+                MobileLoginPrompt(title: "登录后查看关注", message: LoginCopy.followUP)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 6) {
