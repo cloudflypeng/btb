@@ -78,7 +78,7 @@ struct MobileRootView: View {
             // Room for the bar, reserved whether or not it is showing, so the
             // feed never re-lays out when it leaves.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: 58)
+                Color.clear.frame(height: MobileTabBar.barHeight)
             }
 
             MobileTabBar(
@@ -92,10 +92,9 @@ struct MobileRootView: View {
                     router.selectedTab = tab
                 }
             }
-            .padding(.bottom, 4)
         }
-        .tint(AppTheme.text(scheme))
-        .background(AppTheme.background(scheme))
+        .tint(Bili.ink(scheme))
+        .background(Bili.canvas(scheme))
         // The bar is an ordinary view at the bottom of the ZStack, so the
         // keyboard would lift it into the middle of the page. Tuck it away
         // while a keyboard is up; it slides back when the keyboard leaves.

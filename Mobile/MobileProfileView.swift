@@ -1,322 +1,340 @@
 import SwiftUI
 
+private enum ProfileGridRoute: Hashable {
+    case download
+    case history
+    case favorites
+    case watchLater
+}
+
+/// 「我的」（规格 §6，照 06-me）：资料行（未登录 tvface + 登录胶囊 / 已登录头像 + 昵称 + UID）
+/// → 三列数据（仅已登录）→ 四宫格 → 8pt 灰条 →「我的服务」设置 → 退出登录（仅已登录）。
 struct MobileProfileView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
 
+    @State private var route: ProfileGridRoute?
+    @State private var showLogoutConfirm = false
+
+    private var signedIn: Bool { model.hasAccount }
+
     var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
-
-            if !model.hasAccount && model.profile == nil && !model.isProfileLoading {
-                loggedOut
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        if let profile = model.profile {
-                            accountHeader(profile)
-                            if let error = model.profileError {
-                                MobileErrorBanner(text: error) {
-                                    Task { await model.refreshProfile() }
-                                }
-                            }
-                            uploadsShelf
-                            historyShelf
-                            librarySection
-                        } else if model.isProfileLoading {
-                            ProgressView("正在加载个人主页…")
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 80)
-                        } else if model.hasAccount {
-                            loadFailed
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 28)
-                }
-                .scrollIndicators(.hidden)
-                .refreshable {
-                    await model.refreshProfile()
-                }
-            }
-        }
-        .background(AppTheme.background(scheme))
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private var header: some View {
-        HStack {
-            Text("我的")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Spacer()
-            if model.hasAccount || model.profile != nil {
-                NavigationLink {
-                    MobileSettingsView()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(AppTheme.secondary(scheme))
-                        .frame(width: 36, height: 36)
-                        .background(AppTheme.chip(scheme), in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private func accountHeader(_ profile: UserProfile) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                AvatarView(url: profile.avatarURL, size: 66)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 7) {
-                        Text(profile.name)
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .lineLimit(1)
-                        Text("LV\(profile.level)")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .frame(height: 16)
-                            .background(AppTheme.brand, in: Capsule())
-                    }
-                    Text(verbatim: "UID \(profile.mid)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AppTheme.secondary(scheme))
-                    if !profile.sign.isEmpty {
-                        Text(profile.sign)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                            .lineLimit(2)
-                    }
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            HStack(spacing: 24) {
-                NavigationLink {
-                    MobileFollowingView()
-                } label: {
-                    statistic("关注", value: profile.following)
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink {
-                    MobileFollowersView()
-                } label: {
-                    statistic("粉丝", value: profile.follower)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-            }
-        }
-    }
-
-    private func statistic(_ title: String, value: Int) -> some View {
-        HStack(spacing: 4) {
-            Text(MobileFormat.count(value))
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-                .monospacedDigit()
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(AppTheme.secondary(scheme))
-        }
-    }
-
-    @ViewBuilder
-    private var uploadsShelf: some View {
-        if !model.uploads.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("最近投稿")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(AppTheme.text(scheme))
-                    Spacer()
-                    NavigationLink {
-                        MobileUploadsView()
-                    } label: {
-                        Text("查看全部")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                    }
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(model.uploads.prefix(10)) { video in
-                            MobileVideoLink(video: video) {
-                                MobileShelfCard(video: video)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var historyShelf: some View {
-        if !model.history.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("历史记录")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(AppTheme.text(scheme))
-                    Spacer()
-                    NavigationLink {
-                        MobileHistoryView(hidesTabBar: true)
-                    } label: {
-                        Text("查看全部")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                    }
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(model.history.prefix(10)) { video in
-                            MobileVideoLink(video: video) {
-                                MobileShelfCard(video: video)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var librarySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("媒体库")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-                .padding(.bottom, 2)
-
+        ScrollView {
             VStack(spacing: 0) {
-                libraryRow(title: "我的投稿", icon: "video", destination: { MobileUploadsView() })
-                libraryDivider
-                libraryRow(title: "历史记录", icon: "clock.arrow.circlepath", destination: { MobileHistoryView(hidesTabBar: true) })
-                libraryDivider
-                libraryRow(title: "收藏与播放列表", icon: "list.bullet.rectangle", destination: { MobilePlaylistsView() })
-                libraryDivider
-                libraryRow(title: "稍后再看", icon: "bookmark", destination: { MobileWatchLaterView() })
-                libraryDivider
-                libraryRow(title: "下载", icon: "arrow.down.circle", destination: { MobileDownloadView() })
-                libraryDivider
-                libraryRow(title: "我的关注", icon: "person.2", destination: { MobileFollowingView() })
-                libraryDivider
-                libraryRow(title: "我的粉丝", icon: "person.2.badge.gearshape", destination: { MobileFollowersView() })
+                profileRow
+                if signedIn {
+                    statsArea
+                }
+                grid
+                Rectangle()
+                    .fill(Bili.canvasAlt(scheme))
+                    .frame(height: 8)
+                servicesSection
+                if signedIn {
+                    logoutButton
+                }
             }
-            .background(AppTheme.surface(scheme), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .scrollIndicators(.hidden)
+        .background(Bili.canvas(scheme).ignoresSafeArea())
+        .refreshable {
+            await model.refreshProfile()
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $route) { destination in
+            switch destination {
+            case .download: MobileDownloadView()
+            case .history: MobileHistoryView(hidesTabBar: true)
+            case .favorites: MobilePlaylistsView()
+            case .watchLater: MobileWatchLaterView()
+            }
+        }
+        .alert("确定退出登录？", isPresented: $showLogoutConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("退出", role: .destructive) {
+                Task { await model.logout(stayInPlace: true) }
+            }
         }
     }
 
-    private var libraryDivider: some View {
-        Divider()
-            .opacity(0.5)
-            .padding(.leading, 50)
+    // MARK: 资料行（上 14 下 16 左右 16）
+
+    private var profileRow: some View {
+        HStack(spacing: 12) {
+            avatar
+                .frame(width: 60, height: 60)
+
+            VStack(alignment: .leading, spacing: 4) {
+                if signedIn {
+                    HStack(spacing: 6) {
+                        Text(model.profile?.name ?? model.activeAccount?.displayName ?? "个人主页")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Bili.ink(scheme))
+                            .lineLimit(1)
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(Bili.ink3(scheme))
+                            .accessibilityHidden(true)
+                    }
+                    Text(verbatim: "UID \(model.profile?.mid ?? model.activeAccount?.mid ?? 0)")
+                        .biliFont(.caption)
+                        .foregroundStyle(Bili.ink3(scheme))
+                } else {
+                    Text("登录后查看个人主页")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Bili.ink(scheme))
+                        .lineLimit(1)
+                    Text("同步你的投稿、收藏、关注与观看记录")
+                        .biliFont(.caption)
+                        .foregroundStyle(Bili.ink2(scheme))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if !signedIn {
+                Button {
+                    model.presentLogin()
+                } label: {
+                    Text("登录")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 30)
+                        .background(Bili.pink, in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("登录")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 16)
     }
 
-    private func libraryRow<Destination: View>(
-        title: String,
-        icon: String,
-        @ViewBuilder destination: () -> Destination
-    ) -> some View {
+    @ViewBuilder
+    private var avatar: some View {
+        if signedIn {
+            if let url = model.profile?.avatarURL ?? model.activeAccount?.avatarURL {
+                AvatarView(url: url, size: 60)
+            } else {
+                placeholderAvatar
+            }
+        } else {
+            placeholderAvatar
+        }
+    }
+
+    private var placeholderAvatar: some View {
+        Circle()
+            .fill(Bili.canvasAlt(scheme))
+            .frame(width: 60, height: 60)
+            .overlay {
+                BiliTvFace()
+                    .frame(width: 34, height: 34)
+                    .foregroundStyle(Bili.ink3(scheme))
+            }
+            .accessibilityHidden(true)
+    }
+
+    // MARK: 三列数据（仅已登录；上 16 下 12）
+
+    @ViewBuilder
+    private var statsArea: some View {
+        if let profile = model.profile {
+            HStack(spacing: 0) {
+                statColumn(value: model.uploads.count, label: "动态") {
+                    MobileUploadsView()
+                }
+                statDivider
+                statColumn(value: profile.following, label: "关注") {
+                    MobileFollowingView()
+                }
+                statDivider
+                statColumn(value: profile.follower, label: "粉丝") {
+                    MobileFollowersView()
+                }
+            }
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+            .padding(.horizontal, 16)
+        } else if model.isProfileLoading {
+            statsSkeleton
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+                .padding(.horizontal, 16)
+        } else {
+            Text("数据加载失败，下拉重试")
+                .font(.system(size: 13))
+                .foregroundStyle(Bili.ink3(scheme))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+        }
+    }
+
+    private func statColumn<D: View>(value: Int, label: String, @ViewBuilder destination: () -> D) -> some View {
         NavigationLink {
             destination()
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.text(scheme))
-                    .frame(width: 28, height: 28)
-                    .background(AppTheme.background(scheme).opacity(0.62), in: Circle())
-                Text(title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.text(scheme))
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AppTheme.tertiary(scheme))
+            VStack(spacing: 2) {
+                Text(MobileFormat.count(value))
+                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Bili.ink(scheme))
+                Text(label)
+                    .biliFont(.caption)
+                    .foregroundStyle(Bili.ink3(scheme))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 50)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(label) \(value)")
     }
 
-    private var loadFailed: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "person.crop.circle")
-                .font(.system(size: 46, weight: .light))
-                .foregroundStyle(AppTheme.secondary(scheme))
-            Text("个人主页加载失败")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(AppTheme.text(scheme))
-            if let error = model.profileError {
-                Text(error)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
+    private var statDivider: some View {
+        Rectangle()
+            .fill(Bili.line(scheme))
+            .frame(width: 0.5, height: 24)
+    }
+
+    private var statsSkeleton: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { index in
+                VStack(spacing: 6) {
+                    SkeletonBar(width: 28, height: 17)
+                    SkeletonBar(width: 24, height: 12)
+                }
+                .frame(maxWidth: .infinity)
+                if index < 2 {
+                    Rectangle()
+                        .fill(Bili.line(scheme))
+                        .frame(width: 0.5, height: 24)
+                }
             }
-            Button {
-                Task { await model.refreshProfile() }
+        }
+        .skeletonPulse()
+    }
+
+    // MARK: 四宫格（高 82；上 6 下 16 左右 8）
+
+    private var grid: some View {
+        HStack(spacing: 0) {
+            gridCell(title: "离线缓存", icon: .offline, route: .download)
+            gridCell(title: "历史记录", icon: .history, route: .history)
+            gridCell(title: "我的收藏", icon: .favorites, route: .favorites)
+            gridCell(title: "稍后再看", icon: .watchLater, route: .watchLater)
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .padding(.horizontal, 8)
+    }
+
+    private enum GridIcon {
+        case offline, history, favorites, watchLater
+    }
+
+    private func gridCell(title: String, icon: GridIcon, route destination: ProfileGridRoute) -> some View {
+        Button {
+            if signedIn {
+                route = destination
+            } else {
+                model.presentLogin()
+            }
+        } label: {
+            VStack(spacing: 8) {
+                gridIcon(icon)
+                    .foregroundStyle(Bili.blue(scheme))
+                    .frame(width: 26, height: 26)
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.ink(scheme))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 82)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    @ViewBuilder
+    private func gridIcon(_ icon: GridIcon) -> some View {
+        switch icon {
+        case .offline:
+            BiliOfflineIcon()
+        case .history:
+            BiliHistoryIcon()
+        case .favorites:
+            Image(systemName: "star")
+                .font(.system(size: 23, weight: .regular))
+        case .watchLater:
+            BiliWatchLaterIcon()
+        }
+    }
+
+    // MARK: 我的服务
+
+    private var servicesSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("我的服务")
+                .biliFont(.section)
+                .foregroundStyle(Bili.ink(scheme))
+                .padding(.top, 16)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+
+            NavigationLink {
+                MobileSettingsView()
             } label: {
-                Text("重试")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 26)
-                    .frame(height: 42)
-                    .background(AppTheme.brand, in: Capsule())
+                HStack(spacing: 12) {
+                    BiliHexGearIcon()
+                        .foregroundStyle(Bili.pink)
+                        .frame(width: 22, height: 22)
+                    Text("设置")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Bili.ink(scheme))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(Bili.ink3(scheme))
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 52)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.top, 4)
+            .accessibilityLabel("设置")
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
     }
 
-    private var loggedOut: some View {
-        GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: 12) {
-                    MobileLoginGate(
-                        icon: "person.crop.circle",
-                        title: "登录后查看个人主页",
-                        message: "同步你的投稿、收藏、关注与观看记录",
-                        showsAppMark: true
-                    )
+    // MARK: 退出登录
 
-                    if let error = model.profileError {
-                        Text(error)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.orange)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
-            .scrollIndicators(.hidden)
-            .refreshable {
-                await model.refreshProfile()
-            }
+    private var logoutButton: some View {
+        Button {
+            showLogoutConfirm = true
+        } label: {
+            Text("退出登录")
+                .font(.system(size: 15))
+                .foregroundStyle(Bili.pink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .padding(.top, 28)
+        .padding(.bottom, 16)
+        .accessibilityLabel("退出登录")
     }
 }
 
+/// 旧版横滑书架卡（其他页面可能仍在引用，保留）。
 struct MobileShelfCard: View {
     let video: VideoItem
     @Environment(\.colorScheme) private var scheme

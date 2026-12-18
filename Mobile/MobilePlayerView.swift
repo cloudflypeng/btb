@@ -9,6 +9,10 @@ struct MobilePlayerView: View {
     @Environment(MobileRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
     @State private var isCommentsExpanded = false
+    @State private var isTitleExpanded = false
+    @State private var commentSortLabel = "最热"
+    @State private var ownerFans: Int?
+    @State private var ownerVideos: Int?
     /// Owned here so the progress line under the video can read it.
     @State private var playback = MobilePlaybackController()
     /// D2: scrub-bar frames for this video.
@@ -52,10 +56,21 @@ struct MobilePlayerView: View {
             playback.onStopCast = {
                 Task { await cast.stop(playback: playback) }
             }
+            ownerFans = nil
+            ownerVideos = nil
             model.openVideo(video)
             await playback.load(video: video, model: model)
             await model.loadDownloads()
             await model.loadWatchPage(for: video, force: true)
+            if let mid = model.detail?.owner?.mid ?? video.ownerMid {
+                async let statTask = model.fetchUPStat(mid: mid)
+                async let cardTask = model.fetchUPCard(mid: mid)
+                let (stat, card) = await (statTask, cardTask)
+                if model.detailBVID == video.bvid {
+                    ownerFans = stat?.follower
+                    ownerVideos = card?.archiveCount
+                }
+            }
         }
         .onChange(of: playback.duration, initial: true) { _, seconds in
             guard seconds > 0 else { return }
@@ -102,7 +117,8 @@ struct MobilePlayerView: View {
                 thumbnails: thumbnails,
                 fillsScreen: isLandscape,
                 dismissOffset: $dismissOffset,
-                onDismiss: closePlayer
+                onDismiss: closePlayer,
+                onCast: { isCastSheetPresented = true }
             )
             .background(Color.black)
 
@@ -110,19 +126,10 @@ struct MobilePlayerView: View {
                 PlayerProgressLine(playback: playback)
                     .zIndex(2)
 
-                MobileVideoActionBar(
-                    video: video,
-                    detail: detail,
-                    playback: playback,
-                    cast: cast
-                ) {
-                    isCastSheetPresented = true
-                }
-
                 videoDetails
             }
         }
-        .background(AppTheme.background(scheme))
+        .background(Bili.canvas(scheme))
     }
 
     /// Leaves the page and ends the playback with it: no audio keeps running
@@ -134,25 +141,23 @@ struct MobilePlayerView: View {
     }
 
     private var videoDetails: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 14) {
-                    titleSection
-                    descriptionSection
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    infoTabs(proxy: proxy)
+                        .id("player.top")
                     ownerRow
-                }
-                Divider()
-                commentsSection
-                if model.hasAccount {
-                    Divider()
+                    titleSection
+                    statsRow
+                    actionSection
+                    commentsSection
+                        .id("player.comments")
                     relatedSection
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 30)
+            .scrollIndicators(.hidden)
+            .background(Bili.canvas(scheme))
         }
-        .scrollIndicators(.hidden)
     }
 
     private var detail: VideoInfoData? {
@@ -164,67 +169,159 @@ struct MobilePlayerView: View {
         return video.title
     }
 
-    private var titleSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(displayTitle)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(AppTheme.text(scheme))
-                .fixedSize(horizontal: false, vertical: true)
+    // MARK: - 简介 / 评论条
 
-            HStack(spacing: 4) {
-                if let views = detail?.stat?.view ?? Optional(video.viewCount), views > 0 {
-                    Text("\(MobileFormat.count(views))次观看")
+    private var commentsTabTitle: String {
+        model.commentTotal > 0 ? "评论 \(MobileFormat.count(model.commentTotal))" : "评论"
+    }
+
+    private func infoTabs(proxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                infoTabButton("简介", selected: true) {
+                    withAnimation(BtbMotion.snappy) {
+                        proxy.scrollTo("player.top", anchor: .top)
+                    }
                 }
-                let ago = detail?.publishedAgoText ?? video.publishedAgoText
-                if !ago.isEmpty {
-                    Text("·")
-                    Text(ago)
+                infoTabButton(commentsTabTitle, selected: false) {
+                    withAnimation(BtbMotion.snappy) {
+                        proxy.scrollTo("player.comments", anchor: .top)
+                    }
                 }
+                .padding(.leading, 26)
+                Spacer(minLength: 0)
+                danmakuToggle
             }
-            .font(.system(size: 12))
-            .foregroundStyle(AppTheme.secondary(scheme))
+            .padding(.leading, 16)
+            // 弹幕开关圆底 38、右缘距屏 12：按钮 44 宽内圆居中 → 44-38=6，右内缩 3 + 9 = 12。
+            .padding(.trailing, 9)
+            .frame(height: 44)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Bili.line(scheme))
+                .frame(height: 0.5)
         }
     }
 
-    // #5: the avatar is the way into the UP's page — no separate 主页 button,
-    // no "UP 主" caption — and follow is a small pill beside it.
+    private func infoTabButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                .frame(height: 44)
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        Capsule()
+                            .fill(Bili.pink)
+                            .frame(width: 20, height: 3)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var danmakuToggle: some View {
+        Button {
+            playback.danmakuEnabled.toggle()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Bili.canvasAlt(scheme))
+                    .frame(width: 38, height: 38)
+                BiliDanmakuIcon()
+                    .foregroundStyle(playback.danmakuEnabled ? Bili.ink2(scheme) : Bili.ink3(scheme))
+                    .frame(width: 24, height: 24)
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.impact(weight: .light), trigger: playback.danmakuEnabled)
+        .accessibilityLabel("弹幕开关")
+        .accessibilityValue(playback.danmakuEnabled ? "开" : "关")
+    }
+
+    // MARK: - UP 行
+
     private var ownerRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button {
                 guard let mid = ownerMid else { return }
                 router.pushUP(MobileUPRoute(mid: mid, name: ownerName, avatarURL: ownerAvatar))
             } label: {
-                HStack(spacing: 8) {
-                    AvatarView(url: ownerAvatar, size: 32)
-                    Text(ownerName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AppTheme.text(scheme))
-                        .lineLimit(1)
-                }
-                .contentShape(Rectangle())
+                AvatarView(url: ownerAvatar, size: 40)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .disabled(ownerMid == nil)
+            .accessibilityLabel("UP主 \(ownerName)")
 
-            if let ownerMid {
-                Button {
-                    Task { await model.toggleFollow() }
-                } label: {
-                    Text(model.relation?.attention == true ? "已关注" : "关注")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(model.relation?.attention == true ? AppTheme.secondary(scheme) : .white)
-                        .padding(.horizontal, 11)
-                        .frame(height: 25)
-                        .background(
-                            model.relation?.attention == true ? AppTheme.chip(scheme) : AppTheme.brand,
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ownerName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Bili.ink(scheme))
+                    .lineLimit(1)
+
+                Text(ownerSubline)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .lineLimit(1)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+
+            followButton
         }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .padding(.horizontal, 16)
+    }
+
+    private var ownerSubline: String {
+        if let mid = ownerMid, let up = model.activeUP, up.mid == mid, up.follower > 0 || up.archiveCount > 0 {
+            return "\(MobileFormat.count(up.follower))粉丝 · \(MobileFormat.count(up.archiveCount))视频"
+        }
+        guard let fans = ownerFans, let videos = ownerVideos else { return "UP主" }
+        return "\(MobileFormat.count(fans))粉丝 · \(MobileFormat.count(videos))视频"
+    }
+
+    private var followed: Bool { model.relation?.attention == true }
+
+    private var followButton: some View {
+        Button {
+            if model.hasAccount {
+                Task { await model.toggleFollow() }
+            } else {
+                model.presentLogin()
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if !followed {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                Text(followed ? "已关注" : "关注")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(followed ? Bili.ink2(scheme) : Color.white)
+            .padding(.leading, followed ? 14 : 12)
+            .padding(.trailing, 14)
+            .frame(height: 24)
+            .background {
+                if followed {
+                    Capsule()
+                        .fill(Color.clear)
+                        .overlay(Capsule().strokeBorder(Bili.ink2(scheme), lineWidth: 1))
+                } else {
+                    Capsule().fill(Bili.pink)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(BtbPressableStyle(scale: 0.96, haptic: false))
+        .accessibilityLabel(followed ? "已关注" : "关注")
     }
 
     private var ownerMid: Int64? {
@@ -233,180 +330,362 @@ struct MobilePlayerView: View {
 
     private var ownerName: String {
         if let name = detail?.owner?.name, !name.isEmpty { return name }
-        return video.ownerName
+        return video.ownerName.isEmpty ? "UP主" : video.ownerName
     }
 
     private var ownerAvatar: URL? {
         MediaURL.normalize(detail?.owner?.face) ?? video.ownerFaceURL
     }
 
-    @ViewBuilder
-    private var descriptionSection: some View {
-        let text = detail?.desc ?? video.description
-        if !text.isEmpty {
-            Text(text)
-                .font(.system(size: 13))
-                .lineSpacing(3)
-                .foregroundStyle(AppTheme.secondary(scheme))
-                .lineLimit(3)
+    // MARK: - 标题
+
+    private var titleSection: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(displayTitle)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Bili.ink(scheme))
+                .lineSpacing(4)
+                .lineLimit(isTitleExpanded ? nil : 2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                withAnimation(BtbMotion.snappy) { isTitleExpanded.toggle() }
+            } label: {
+                Image(systemName: isTitleExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isTitleExpanded ? "收起标题" : "展开标题")
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - 数据行
+
+    private static let publishDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日 HH:mm"
+        return formatter
+    }()
+
+    private var viewsCount: Int {
+        detail?.stat?.view ?? video.viewCount
+    }
+
+    private var danmakuCount: Int {
+        detail?.stat?.danmaku ?? video.danmakuCount
+    }
+
+    private var publishDateText: String? {
+        if let date = detail?.publishedAt ?? video.publishedAt {
+            return Self.publishDateFormatter.string(from: date)
+        }
+        let ago = detail?.publishedAgoText ?? video.publishedAgoText
+        return ago.isEmpty ? nil : ago
+    }
+
+    private var statsRow: some View {
+        HStack(spacing: 10) {
+            if viewsCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 12))
+                    Text(MobileFormat.count(viewsCount))
+                }
+            }
+            if danmakuCount > 0 {
+                HStack(spacing: 3) {
+                    BiliDanmakuIcon()
+                        .frame(width: 12, height: 12)
+                    Text(MobileFormat.count(danmakuCount))
+                }
+            }
+            if let publishDateText {
+                Text(publishDateText)
+            }
+        }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .foregroundStyle(Bili.ink3(scheme))
+        .lineLimit(1)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: - 操作栏
+
+    private var actionSection: some View {
+        VStack(spacing: 0) {
+            MobileVideoActionBar(video: video, detail: detail, playback: playback)
+            Rectangle()
+                .fill(Bili.canvasAlt(scheme))
+                .frame(maxWidth: .infinity)
+                .frame(height: 6)
         }
     }
+
+    // MARK: - 评论
 
     private var commentsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Text("评论")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(AppTheme.text(scheme))
-                if model.commentTotal > 0 {
-                    Text(MobileFormat.count(model.commentTotal))
-                        .font(.system(size: 12))
-                        .foregroundStyle(AppTheme.secondary(scheme))
-                }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            commentsHeader
+            commentsBody
+                .padding(.top, 8)
+        }
+        .padding(.top, 12)
+        .padding(.horizontal, 16)
+    }
 
-            if model.isLoadingComments && model.comments.isEmpty {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-            } else if model.comments.isEmpty {
-                if model.hasAccount {
-                    Text("还没有评论")
-                        .font(.system(size: 13))
-                        .foregroundStyle(AppTheme.tertiary(scheme))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                } else {
-                    // B1-8: logged-out empty state is a tappable 44pt row.
-                    loginPrompt("后查看评论") {
-                        model.presentLogin()
-                    }
-                }
-            } else {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(isCommentsExpanded ? model.comments : Array(model.comments.prefix(3))) { comment in
-                        MobileCommentRow(comment: comment)
-                    }
+    private var commentsHeader: some View {
+        HStack {
+            Text(commentsTabTitle)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Bili.ink(scheme))
 
-                    if !isCommentsExpanded, model.comments.count > 3 {
-                        Button {
-                            withAnimation(BtbMotion.snappy) {
-                                isCommentsExpanded = true
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("展开更多评论")
-                                    .font(.system(size: 15, weight: .semibold))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 10, weight: .semibold))
-                            }
-                            .foregroundStyle(AppTheme.text(scheme))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(
-                                AppTheme.chip(scheme),
-                                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
+            Spacer(minLength: 0)
+
+            Menu {
+                Button {
+                    commentSortLabel = "最热"
+                } label: {
+                    if commentSortLabel == "最热" {
+                        Label("最热", systemImage: "checkmark")
                     } else {
-                        if !model.hasAccount, model.comments.count < model.commentTotal {
-                            // B1-8: flat 15pt text button, 8pt under the last comment
-                            // (the list's 18pt spacing minus 10pt).
-                            loginPrompt("查看更多评论") {
-                                model.presentLogin()
-                            }
-                            .padding(.top, -10)
-                        } else if model.hasAccount, model.comments.count < model.commentTotal {
-                            InfiniteScrollFooter(
-                                isLoading: model.isLoadingComments,
-                                hasMore: model.comments.count < model.commentTotal,
-                                failed: model.commentsError != nil
-                            ) {
-                                Task { await model.loadMoreComments() }
-                            }
-                        }
-
-                        if isCommentsExpanded, model.comments.count > 3 {
-                            Button {
-                                withAnimation(BtbMotion.snappy) {
-                                    isCommentsExpanded = false
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "chevron.up")
-                                        .font(.system(size: 10, weight: .semibold))
-                                    Text("收起评论")
-                                        .font(.system(size: 13, weight: .semibold))
-                                }
-                                .foregroundStyle(AppTheme.secondary(scheme))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 40)
-                                .background(
-                                    AppTheme.chip(scheme),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        Text("最热")
                     }
                 }
+                Button {
+                    commentSortLabel = "最新"
+                } label: {
+                    if commentSortLabel == "最新" {
+                        Label("最新", systemImage: "checkmark")
+                    } else {
+                        Text("最新")
+                    }
+                }
+            } label: {
+                Text("最热 · 最新")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
             }
+        }
+        .frame(height: 26)
+    }
+
+    @ViewBuilder
+    private var commentsBody: some View {
+        if model.isLoadingComments && model.comments.isEmpty {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+        } else if !model.hasAccount {
+            loggedOutCommentPrompt
+        } else {
+            loggedInComments
         }
     }
 
-    /// B1-8: flat 15pt login prompt — "登录" in brand red, the rest secondary.
-    private func loginPrompt(_ suffix: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 0) {
+    private var loggedOutCommentPrompt: some View {
+        Button {
+            model.presentLogin()
+        } label: {
+            HStack(spacing: 6) {
                 Text("登录")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AppTheme.brandText(scheme))
-                Text(suffix)
+                    .foregroundStyle(Bili.pink)
+                Text("查看更多评论")
                     .font(.system(size: 15))
-                    .foregroundStyle(AppTheme.secondary(scheme))
+                    .foregroundStyle(Bili.ink(scheme))
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: 50)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    // B1-9: the whole "接着看" block only exists for a signed-in account.
-    // Logged out it renders nothing; logged in with no results it's one line.
     @ViewBuilder
-    private var relatedSection: some View {
-        if model.isLoadingRelated && model.relatedVideos.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                relatedHeader
-                ProgressView()
+    private var loggedInComments: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            commentInputBar
+                .padding(.bottom, 12)
+
+            if model.comments.isEmpty {
+                Text("还没有评论，来抢沙发")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.ink3(scheme))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            }
-        } else if model.relatedVideos.isEmpty {
-            Text("暂无推荐")
-                .font(.system(size: 13))
-                .foregroundStyle(AppTheme.secondary(scheme))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                relatedHeader
-                LazyVStack(spacing: 14) {
-                    ForEach(model.relatedVideos) { related in
-                        MobileVideoLink(video: related) {
-                            MobileVideoRow(video: related)
-                        }
-                    }
+                    .frame(height: 64)
+
+                if model.comments.count < model.commentTotal {
+                    commentFooter
                 }
+            } else {
+                commentsList
+                commentsFooterControls
             }
         }
     }
 
-    private var relatedHeader: some View {
-        Text("接着看")
-            .font(.system(size: 17, weight: .bold))
-            .foregroundStyle(AppTheme.text(scheme))
+    private var commentInputBar: some View {
+        Button {
+            // 占位输入条：本轮只按规格画样式。
+        } label: {
+            HStack {
+                Text("发一条友善的评论")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.ink3(scheme))
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 14)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(
+                Bili.canvasAlt(scheme),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var commentsList: some View {
+        let visible = isCommentsExpanded ? model.comments : Array(model.comments.prefix(3))
+        LazyVStack(alignment: .leading, spacing: 16) {
+            ForEach(visible) { comment in
+                MobileCommentRow(comment: comment)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var commentsFooterControls: some View {
+        if !isCommentsExpanded, model.comments.count > 3 {
+            commentExpandButton
+                .padding(.top, 12)
+        } else {
+            if model.comments.count < model.commentTotal {
+                commentFooter
+                    .padding(.top, 4)
+            }
+            if isCommentsExpanded, model.comments.count > 3 {
+                commentCollapseButton
+                    .padding(.top, 12)
+            }
+        }
+    }
+
+    private var commentExpandButton: some View {
+        Button {
+            withAnimation(BtbMotion.snappy) {
+                isCommentsExpanded = true
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text("展开更多评论")
+                    .font(.system(size: 15, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(Bili.ink(scheme))
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(
+                Bili.canvasAlt(scheme),
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var commentCollapseButton: some View {
+        Button {
+            withAnimation(BtbMotion.snappy) {
+                isCommentsExpanded = false
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("收起评论")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(Bili.ink2(scheme))
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(
+                Bili.canvasAlt(scheme),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var commentFooter: some View {
+        InfiniteScrollFooter(
+            isLoading: model.isLoadingComments,
+            hasMore: model.comments.count < model.commentTotal,
+            failed: model.commentsError != nil
+        ) {
+            Task { await model.loadMoreComments() }
+        }
+    }
+
+    // MARK: - 相关推荐
+
+    private var relatedSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("相关推荐")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Bili.ink(scheme))
+                Spacer(minLength: 0)
+                Text("自动连播 ›")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.ink3(scheme))
+            }
+            .frame(height: 26)
+
+            relatedBody
+                .padding(.top, 8)
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 30)
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var relatedBody: some View {
+        if model.isLoadingRelated && model.relatedVideos.isEmpty {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+        } else if model.relatedVideos.isEmpty {
+            Text("暂无相关推荐")
+                .font(.system(size: 13))
+                .foregroundStyle(Bili.ink3(scheme))
+                .frame(maxWidth: .infinity)
+                .frame(height: 64)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(model.relatedVideos) { related in
+                    MobileVideoLink(video: related) {
+                        MobileVideoRow(video: related)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -416,44 +695,44 @@ private struct MobileCommentRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            AvatarView(url: comment.avatarURL, size: 30)
+            AvatarView(url: comment.avatarURL, size: 32)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(comment.author)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AppTheme.secondary(scheme))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Bili.ink2(scheme))
                         .lineLimit(1)
                     Text(comment.timeText)
                         .font(.system(size: 11))
-                        .foregroundStyle(AppTheme.tertiary(scheme))
+                        .foregroundStyle(Bili.ink3(scheme))
                 }
 
                 Text(comment.message)
-                    .font(.system(size: 13.5))
-                    .lineSpacing(2)
-                    .foregroundStyle(AppTheme.text(scheme))
+                    .font(.system(size: 14))
+                    .lineSpacing(4)
+                    .foregroundStyle(Bili.ink(scheme))
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let reply = comment.replies.first {
-                    HStack(alignment: .top, spacing: 5) {
+                    HStack(alignment: .top, spacing: 4) {
                         Text(reply.author + "：")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AppTheme.secondary(scheme))
+                            .foregroundStyle(Bili.ink2(scheme))
                         Text(reply.message)
                             .font(.system(size: 12))
-                            .foregroundStyle(AppTheme.secondary(scheme))
+                            .foregroundStyle(Bili.ink2(scheme))
                             .lineLimit(2)
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppTheme.surface(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Bili.canvasAlt(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 if comment.likeCount > 0 {
                     Label(MobileFormat.count(comment.likeCount), systemImage: "hand.thumbsup")
-                        .font(.system(size: 11))
-                        .foregroundStyle(AppTheme.tertiary(scheme))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Bili.ink3(scheme))
                 }
             }
         }
@@ -466,46 +745,79 @@ struct MobileVideoRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            RemoteImage(url: video.coverURL)
-                .frame(width: 150, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .resumeProgress(for: video.bvid, cornerRadius: 9)
-                .overlay(alignment: .bottomTrailing) {
-                    if !video.durationText.isEmpty {
-                        Text(video.durationText)
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .frame(height: 16)
-                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                            .padding(5)
-                    }
-                }
+            thumbnail
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(video.title)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(AppTheme.text(scheme))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Bili.ink(scheme))
+                    .lineSpacing(2)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(video.ownerName)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-                    .lineLimit(1)
-
-                if video.viewCount > 0 {
-                    Text("\(video.viewText)次观看")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AppTheme.tertiary(scheme))
+                HStack(spacing: 3) {
+                    Image(systemName: "person")
+                        .font(.system(size: 12))
+                    Text(video.ownerName)
                         .lineLimit(1)
                 }
-            }
+                .font(.system(size: 12))
+                .foregroundStyle(Bili.ink3(scheme))
 
-            Spacer(minLength: 0)
+                statsLine
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13))
+                .foregroundStyle(Bili.ink3(scheme))
+                .frame(width: 20, alignment: .trailing)
+                .padding(.top, 32)
         }
         .contentShape(Rectangle())
+    }
+
+    private var thumbnail: some View {
+        RemoteImage(url: video.coverURL)
+            .frame(width: 132, height: 74)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .resumeProgress(for: video.bvid, cornerRadius: 6)
+            .overlay(alignment: .bottomTrailing) {
+                if !video.durationText.isEmpty {
+                    Text(video.durationText)
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Bili.badgeFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .padding(4)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var statsLine: some View {
+        HStack(spacing: 8) {
+            if video.viewCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10))
+                    Text(MobileFormat.count(video.viewCount))
+                }
+            }
+            if video.danmakuCount > 0 {
+                HStack(spacing: 3) {
+                    BiliDanmakuIcon()
+                        .frame(width: 12, height: 12)
+                    Text(MobileFormat.count(video.danmakuCount))
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .foregroundStyle(Bili.ink3(scheme))
+        .lineLimit(1)
     }
 }
 struct MobileVideoPlayer: View {
@@ -519,6 +831,8 @@ struct MobileVideoPlayer: View {
     /// How far the page has been pulled down toward closing.
     @Binding var dismissOffset: CGFloat
     var onDismiss: () -> Void
+    /// Set by the player page so the settings sheet can open the cast sheet.
+    var onCast: (() -> Void)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(MobileRouter.self) private var router
@@ -529,7 +843,8 @@ struct MobileVideoPlayer: View {
             isFullscreen: fillsScreen,
             thumbnails: thumbnails,
             dismissOffset: $dismissOffset,
-            onDismiss: onDismiss
+            onDismiss: onDismiss,
+            onCast: onCast
         ) {
             toggleFullscreen()
         }
@@ -580,6 +895,7 @@ struct MobilePlayerCanvas: View {
     var thumbnails: VideoThumbnails?
     @Binding var dismissOffset: CGFloat
     var onDismiss: () -> Void
+    var onCast: (() -> Void)? = nil
     var onToggleFullscreen: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -753,7 +1069,7 @@ struct MobilePlayerCanvas: View {
             hideControlsTask = nil
         }
         .sheet(isPresented: $isSettingsPresented) {
-            MobilePlaybackSettingsSheet(playback: playback)
+            MobilePlaybackSettingsSheet(playback: playback, onCast: onCast)
         }
         .sheet(isPresented: $isComposerPresented) {
             MobileDanmakuComposer(playback: playback)
@@ -1044,6 +1360,7 @@ extension UIApplication {
 
 private struct MobilePlaybackSettingsSheet: View {
     let playback: MobilePlaybackController
+    var onCast: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -1139,6 +1456,26 @@ private struct MobilePlaybackSettingsSheet: View {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(AppTheme.brand)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if let onCast {
+                    Section {
+                        Button {
+                            dismiss()
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 350_000_000)
+                                onCast()
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: "airplayvideo")
+                                    .foregroundStyle(AppTheme.text(scheme))
+                                Text("投屏到电视")
+                                    .foregroundStyle(AppTheme.text(scheme))
+                                Spacer()
                             }
                         }
                     }

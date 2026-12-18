@@ -1,339 +1,326 @@
 import SwiftUI
 
-private struct BarsHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 56
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-/// Reports how far the feed has scrolled, on iOS 18+ via `ScrollGeometry`.
-/// On iOS 17 there is no reliable offset feed, so the bars simply stay put.
-private struct FeedScrollOffsetObserver: ViewModifier {
-    let onChange: (_ old: CGFloat, _ new: CGFloat) -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top
-            } action: { old, new in
-                onChange(old, new)
-            }
-        } else {
-            content
-        }
-    }
-}
-
-/// Lives apart from the feed so tucking the bars away invalidates only the
-/// bar row — re-running the feed's body over a 1000+ item list is what made
-/// the old height-collapse stutter (#1).
-@MainActor
-@Observable
-final class HomeBarsState {
-    var hidden = false
-}
-
-/// The logo row, tab pills and (on 分区) the filter pills. Kept in its own
-/// view so hiding it doesn't re-render the feed.
-private struct HomeBars: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-
-    let bars: HomeBarsState
-    let height: CGFloat
-    let onTop: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                header
-                tabBar
-                if model.homeTab == .categories {
-                    filterBar
-                }
-            }
-            .padding(.top, MobileSafeArea.top)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(key: BarsHeightKey.self, value: proxy.size.height)
-                }
-            )
-            Divider()
-        }
-        .background(AppTheme.background(scheme))
-        .offset(y: bars.hidden ? -(height + 1) : 0)
-        .opacity(bars.hidden ? 0 : 1)
-        // An invisible overlay still eats taps, which would kill the first
-        // card's press while the bars are tucked away.
-        .allowsHitTesting(!bars.hidden)
-        .animation(BtbMotion.snappy, value: bars.hidden)
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            AppMark(size: 26)
-            Text("BTB")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(AppTheme.text(scheme))
-            Spacer()
-            if let account = model.activeAccount {
-                Button {
-                    model.presentLogin()
-                } label: {
-                    AvatarView(url: account.avatarURL, size: 30)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    model.presentLogin()
-                } label: {
-                    Text("登录")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AppTheme.text(scheme))
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(AppTheme.surface(scheme), in: Capsule())
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        // Double tap the logo for "back to the top".
-        .onTapGesture(count: 2) { onTop() }
-    }
-
-    private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(HomeTab.allCases) { tab in
-                    // YouTube's rule: tapping the tab you are already on takes
-                    // you back to the top. Refreshing stays on pull-to-refresh.
-                    MobilePill(title: tab.title, isSelected: model.homeTab == tab) {
-                        guard model.homeTab != tab else {
-                            onTop()
-                            return
-                        }
-                        Task { await model.selectHomeTab(tab) }
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-        }
-        .padding(.bottom, 8)
-    }
-
-    private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(HomeFilter.allCases) { filter in
-                    MobilePill(title: filter.title, isSelected: model.homeFilter == filter) {
-                        guard model.homeFilter != filter else {
-                            onTop()
-                            return
-                        }
-                        Task { await model.selectHomeFilter(filter) }
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-        }
-        .padding(.bottom, 9)
-    }
-}
-
+/// 首页（规格 §3）：顶栏（头像 34 + 搜索圆条）→ 分类条「推荐 / 热门」→ 滚动内容
+/// （通栏大卡 1 个 → 双列网格；热门为列表流）。
 struct MobileHomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
-
-    /// #1: the header and tab bar slip away while the list scrolls down.
-    @State private var bars = HomeBarsState()
-    @State private var barsHeight: CGFloat = 56
-    /// #2: one scroll anchor per (tab, filter), so coming back lands where you left.
-    @State private var topIDs: [String: String] = [:]
-    @State private var currentTopID: String?
-    /// #3: bumping this scrolls the list back to the top.
-    @State private var scrollToTopToken = 0
-    /// Restoring a tab's anchor moves the offset in one jump; that jump must
-    /// not be read as "the user scrolled down" (#2).
-    @State private var suppressBarTracking = false
-    /// Cards stagger in only while the first screen settles; afterwards the
-    /// list must appear instantly as it is scrolled.
-    @State private var entranceActive = true
     @Environment(MobileRouter.self) private var router
 
-    private var tabKey: String { model.homeSnapshotKey }
+    @State private var showSearch = false
+    @State private var skeletonEligible = false
+    @State private var scrollToTopToken = 0
+
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+    ]
+    /// 首页分类条只有「推荐 / 热门」；排行榜与分区在「发现」里（§5）。
+    private let tabs: [HomeTab] = [.recommend, .hot]
+
+    private var currentTab: HomeTab {
+        model.homeTab == .hot ? .hot : .recommend
+    }
+
+    private var firstLoad: Bool {
+        model.isLoading && model.videos.isEmpty
+    }
 
     var body: some View {
-        // Full-bleed top: cards scroll away under the status bar instead of
-        // stopping below it, so the list really does vanish into the phone's
-        // top edge once the bars have tucked away.
-        //
-        // The bars float above the feed rather than sharing a VStack with it:
-        // collapsing a row's height re-lays out the whole list, while sliding
-        // one overlay layer costs nothing.
-        ZStack(alignment: .top) {
+        VStack(spacing: 0) {
+            topBar
+            tabStrip
             feed
-                // Reserve the bars' room so the first card starts below them
-                // at rest, and content slides under them while scrolling.
-                .contentMargins(.top, barsHeight, for: .scrollContent)
-
-            HomeBars(bars: bars, height: barsHeight, onTop: scrollToTopAndRefresh)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(AppTheme.background(scheme))
+        .background(Bili.canvas(scheme).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        // The bottom bar is drawn at the root now; it follows the header out.
-        .onChange(of: bars.hidden) { _, hidden in
-            router.tabBarHidden = hidden
+        .navigationDestination(isPresented: $showSearch) {
+            MobileSearchView()
         }
-        .animation(BtbMotion.smooth, value: model.homeTab)
-        .onPreferenceChange(BarsHeightKey.self) { height in
-            if height > 20 { barsHeight = height }
-        }
-        .onChange(of: currentTopID) { _, newValue in
-            topIDs[tabKey] = newValue
-        }
-        // #3: re-tapping the selected bottom tab brings the feed back to the
-        // top, the way YouTube's home tab does.
-        .onChange(of: router.retapToken) { _, _ in
-            scrollToTopAndRefresh()
-        }
-        .onChange(of: tabKey) { _, _ in
-            currentTopID = topIDs[tabKey]
-            bars.hidden = false
-            entranceActive = true
-            suppressBarTracking = true
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                suppressBarTracking = false
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                entranceActive = false
-            }
+        .task(id: firstLoad) {
+            skeletonEligible = false
+            guard firstLoad else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) { skeletonEligible = true }
         }
     }
 
-    private func scrollToTopAndRefresh() {
-        if bars.hidden {
-            withAnimation(BtbMotion.snappy) { bars.hidden = false }
+    // MARK: 顶栏（§3，高 46）
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                if model.activeAccount != nil {
+                    router.selectedTab = .profile
+                } else {
+                    model.presentLogin()
+                }
+            } label: {
+                avatar
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.activeAccount != nil ? "我的主页" : "登录")
+
+            BiliSearchPill(text: "搜索视频、番剧或up主") {
+                showSearch = true
+            }
         }
-        scrollToTopToken += 1
-        topIDs[tabKey] = nil
-        currentTopID = nil
-        // The list may be lazily realised, so nudge once more after the jump.
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
+        .padding(.leading, 9)
+        .padding(.trailing, 12)
+        .frame(height: 46)
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let url = model.activeAccount?.avatarURL {
+            BtbAvatar(url: url, size: 34)
+        } else {
+            Circle()
+                .fill(Bili.canvasAlt(scheme))
+                .frame(width: 34, height: 34)
+                .overlay {
+                    Image(systemName: "person")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(Bili.ink3(scheme))
+                }
+        }
+    }
+
+    // MARK: 分类条（§3，高 40；选中 pink + 20×3 下划线距底 4）
+
+    private var tabStrip: some View {
+        HStack(spacing: 36) {
+            ForEach(tabs) { tab in
+                let selected = currentTab == tab
+                Button {
+                    select(tab)
+                } label: {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Text(tab.title)
+                            .biliFont(.tab(selected))
+                            .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                        Spacer().frame(height: 4)
+                        Capsule()
+                            .fill(Bili.pink)
+                            .frame(width: 20, height: 3)
+                            .opacity(selected ? 1 : 0)
+                        Spacer().frame(height: 4)
+                    }
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+    }
+
+    private func select(_ tab: HomeTab) {
+        if model.homeTab == tab {
             scrollToTopToken += 1
+        } else {
+            Task { await model.selectHomeTab(tab) }
         }
     }
 
-    /// The rows that stagger in: only the first screenful, and only once.
-    private func entranceIndex(for video: VideoItem) -> Int? {
-        guard entranceActive else { return nil }
-        guard let index = model.videos.firstIndex(where: { $0.id == video.id }), index < 4 else { return nil }
-        return index
-    }
+    // MARK: 滚动内容
 
     private var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     Color.clear
                         .frame(height: 0)
-                        .id("home.feed.top")
-                    feedContent
+                        .id("home.top")
+                    content
                 }
-                .padding(.top, 14)
-                .padding(.bottom, 18)
             }
             .scrollIndicators(.hidden)
-            .modifier(FeedScrollOffsetObserver { old, new in
-                guard !suppressBarTracking else { return }
-                // Direction-driven: scrolling down tucks the bars away,
-                // scrolling up (anywhere in the list) brings them back, so a
-                // tab switch is reachable from deep inside a feed (#1, #2).
-                let moved = new - old
-                if new <= 12, bars.hidden {
-                    withAnimation(BtbMotion.snappy) { bars.hidden = false }
-                } else if moved > 6, new > 60, !bars.hidden {
-                    withAnimation(BtbMotion.snappy) { bars.hidden = true }
-                } else if moved < -6, bars.hidden {
-                    withAnimation(BtbMotion.snappy) { bars.hidden = false }
-                }
-            })
-            .scrollPosition(id: $currentTopID, anchor: .top)
-            .onChange(of: scrollToTopToken) { _, _ in
-                proxy.scrollTo("home.feed.top", anchor: .top)
-            }
-            .id(model.homeTab)
-            // C6: switching tabs slides the new list in from the side.
-            .transition(
-                .asymmetric(
-                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                    removal: .move(edge: .leading).combined(with: .opacity)
-                )
-            )
             .refreshable {
                 await model.refreshHome()
+            }
+            .tint(Bili.pink)
+            .id(model.homeTab)
+            .onChange(of: scrollToTopToken) { _, _ in
+                proxy.scrollTo("home.top", anchor: .top)
+            }
+            .onChange(of: router.retapToken) { _, _ in
+                proxy.scrollTo("home.top", anchor: .top)
             }
         }
     }
 
     @ViewBuilder
-    private var feedContent: some View {
-        LazyVStack(spacing: 24) {
-            if let error = model.errorMessage, model.videos.isEmpty {
-                MobileErrorBanner(text: error) {
-                    Task { await model.loadHome() }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-            }
-
-            if model.isLoading && model.videos.isEmpty {
-                ForEach(0..<3, id: \.self) { _ in
-                    MobileFeedSkeleton()
-                }
-                .transition(.opacity)
-            } else if model.videos.isEmpty && !model.isLoading {
-                emptyState
+    private var content: some View {
+        if firstLoad {
+            if skeletonEligible {
+                BiliHomeSkeleton()
                     .transition(.opacity)
             } else {
-                ForEach(model.videos) { video in
-                    MobileFeedCard(video: video)
-                        .prefetchCovers(model.videos, after: video, lookahead: 4)
-                        .staggeredEntrance(entranceIndex(for: video))
-                }
+                Color.clear.frame(height: 480)
+            }
+        } else if model.videos.isEmpty, let error = model.errorMessage {
+            BiliHomeErrorState(message: MobileErrorBanner.userFacing(error)) {
+                Task { await model.loadHome() }
+            }
+        } else if model.videos.isEmpty {
+            emptyState
+        } else if currentTab == .hot {
+            hotList
+        } else {
+            recommendFeed
+        }
+    }
 
-                InfiniteScrollFooter(
-                    isLoading: model.isLoading || model.homePager.isLoadingMore,
-                    hasMore: model.homePager.hasMore,
-                    failed: model.homePager.failed
-                ) {
-                    Task { await model.loadHomeMore() }
+    private var recommendFeed: some View {
+        let videos = model.videos
+        return VStack(spacing: 0) {
+            if let hero = videos.first {
+                BiliHeroCard(video: hero)
+            }
+
+            LazyVGrid(columns: gridColumns, spacing: 10) {
+                ForEach(Array(videos.dropFirst())) { video in
+                    BiliGridCard(video: video)
+                        .prefetchCovers(videos, after: video, lookahead: 4)
                 }
             }
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
+
+            InfiniteScrollFooter(
+                isLoading: model.isLoading || model.homePager.isLoadingMore,
+                hasMore: model.homePager.hasMore,
+                failed: model.homePager.failed
+            ) {
+                Task { await model.loadHomeMore() }
+            }
         }
-        .scrollTargetLayout()
+    }
+
+    private var hotList: some View {
+        VStack(spacing: 0) {
+            ForEach(model.videos) { video in
+                BiliHotRow(video: video)
+                    .prefetchCovers(model.videos, after: video, lookahead: 4)
+                Bili.line(scheme)
+                    .frame(height: 0.5)
+                    .padding(.leading, 158)
+            }
+
+            InfiniteScrollFooter(
+                isLoading: model.isLoading || model.homePager.isLoadingMore,
+                hasMore: model.homePager.hasMore,
+                failed: model.homePager.failed
+            ) {
+                Task { await model.loadHomeMore() }
+            }
+        }
     }
 
     private var emptyState: some View {
-        BtbStateView(
-            icon: "tray",
-            title: "这里还没有内容",
-            message: "下拉刷新试试",
-            iconSize: 32,
-            verticalPadding: 90
-        )
+        VStack(spacing: 12) {
+            BiliTvFace()
+                .frame(width: 48, height: 48)
+                .foregroundStyle(Bili.ink3(scheme))
+            Text("还没有推荐内容")
+                .biliFont(.body)
+                .foregroundStyle(Bili.ink2(scheme))
+            Button {
+                Task { await model.loadHome() }
+            } label: {
+                Text("刷新")
+                    .biliFont(.pill)
+                    .foregroundStyle(Bili.ink(scheme))
+                    .padding(.horizontal, 16)
+                    .frame(height: 32)
+                    .overlay {
+                        Capsule().strokeBorder(Bili.fieldBorder(scheme), lineWidth: 1)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 160)
+    }
+
+    // MARK: 供 Dynamic / 其他页复用的旧卡片
+}
+
+/// 搜索圆条（§3 / §5）：高 34、圆角 17、白底 + 1pt fieldBorder，放大镜 16 + 占位 14 ink3。
+struct BiliSearchPill: View {
+    let text: String
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Bili.ink3(scheme))
+                Text(text)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .frame(height: 34)
+            .background(Bili.canvas(scheme), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(Bili.fieldBorder(scheme), lineWidth: 1)
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索")
     }
 }
+
+/// 首页错误态（§3.1）：wifi.exclamationmark 40 + 文案 + 粉底「重试」胶囊 88×32。
+/// 文案沿用冻结项「加载失败，请重试」。
+struct BiliHomeErrorState: View {
+    let message: String
+    let retry: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 40, weight: .regular))
+                .foregroundStyle(Bili.ink3(scheme))
+            Text(message)
+                .biliFont(.body)
+                .foregroundStyle(Bili.ink2(scheme))
+            Button(action: retry) {
+                Text("重试")
+                    .biliFont(.pill)
+                    .foregroundStyle(.white)
+                    .frame(width: 88, height: 32)
+                    .background(Bili.pink, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 160)
+    }
+}
+
+// MARK: - 旧版单列卡片（动态页仍在用，保留）
 
 struct MobileFeedCard: View {
     let video: VideoItem
