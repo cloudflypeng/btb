@@ -123,9 +123,6 @@ struct MobilePlayerView: View {
             .background(Color.black)
 
             if !isLandscape {
-                PlayerProgressLine(playback: playback)
-                    .zIndex(2)
-
                 videoDetails
             }
         }
@@ -1026,33 +1023,12 @@ struct MobilePlayerCanvas: View {
                 autoplayCard(next: next, countdown: countdown)
             }
 
-            // #6: play / pause and seeking live in the middle of the picture;
-            // the bar below keeps the other functions.
+            // The Apple-style control layer (design spec
+            // `design-player-controls-apple.md`): it floats over the picture
+            // and takes no layout height.
             if playback.isReady, showControls, !playback.isPiPActive {
-                centerControls
+                nativeControls
                     .transition(.opacity)
-
-                // B1-10: 56pt bottom scrim under the time / icon row, hiding
-                // with the controls. Hit testing passes through to the picture.
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        colors: [Color.black.opacity(0), Color.black.opacity(0.45)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 56)
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity)
-
-                controls
-            }
-
-            // D2: the scrub preview sits on top of everything the canvas
-            // draws, danmaku included, but only while the bar is held.
-            if playback.isScrubbing, playback.duration > 0 {
-                ScrubPreview(playback: playback, thumbnails: thumbnails)
             }
         }
         .clipped()
@@ -1077,142 +1053,25 @@ struct MobilePlayerCanvas: View {
         }
     }
 
-    private var centerControls: some View {
-        HStack(spacing: isFullscreen ? 44 : 30) {
-            centerButton("gobackward.15", size: isFullscreen ? 54 : 44) {
-                skip(-15)
-            }
-            .accessibilityLabel("后退 15 秒")
-
-            centerButton(playback.isPlaying ? "pause.fill" : "play.fill", size: isFullscreen ? 72 : 62) {
-                playback.togglePlayback()
-                scheduleControlsHide()
-            }
-            .accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
-            // The ±10s double-tap HUD owns the centre of the picture; keep
-            // the play/pause glyph out of it until the HUD fades.
-            .opacity(stepFeedbackVisible ? 0 : 1)
-
-            centerButton("goforward.15", size: isFullscreen ? 54 : 44) {
-                skip(15)
-            }
-            .accessibilityLabel("前进 15 秒")
-        }
-        // Tapping the gaps between the centre buttons must not pause.
-        .contentShape(Rectangle())
-        .onTapGesture {
-            showControls = true
-            scheduleControlsHide()
-        }
-    }
-
-    private func centerButton(
-        _ icon: String,
-        size: CGFloat,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: size * 0.38, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .background(.black.opacity(0.42), in: Circle())
-        }
-        .buttonStyle(BtbPressableStyle(scale: 0.92, haptic: false))
-    }
-
-    private func skip(_ delta: Double) {
-        guard playback.duration > 0 else { return }
-        playback.seekBy(delta)
-        showControls = true
-        scheduleControlsHide()
-    }
-
-    private var controls: some View {
-        VStack {
-            Spacer()
-
-            HStack(spacing: isFullscreen ? 14 : 9) {
-                Text(MobileFormat.seconds(playback.isScrubbing ? playback.scrubTime : playback.currentTime))
-                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Color.white)
-                    .frame(width: 42, alignment: .trailing)
-
-                Text("/ \(MobileFormat.seconds(playback.duration))")
-                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.7))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    if model.hasAccount {
-                        isComposerPresented = true
-                    } else {
-                        model.presentLogin()
-                    }
-                    showControls = true
-                } label: {
-                    Image(systemName: "text.bubble")
-                        .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("发弹幕")
-
-                Button {
-                    isSettingsPresented = true
-                    showControls = true
-                    hideControlsTask?.cancel()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("播放设置")
-
-                if playback.isPiPSupported {
-                    Button {
-                        playback.togglePiP()
-                        showControls = true
-                    } label: {
-                        Image(systemName: "pip.enter")
-                            .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("画中画")
-                }
-
-                Button {
-                    onToggleFullscreen()
-                    showControls = true
-                } label: {
-                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: isFullscreen ? 16 : 13, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: isFullscreen ? 32 : 26, height: isFullscreen ? 32 : 26)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isFullscreen ? "退出全屏" : "全屏")
-            }
-            .padding(.horizontal, isFullscreen ? 24 : 12)
-            .padding(.bottom, isFullscreen ? 22 : 6)
-            .frame(height: isFullscreen ? 64 : 46)
-            // The bar is a control surface: a tap on it (or on the space
-            // between its buttons) keeps the controls up instead of falling
-            // through to the picture's play/pause tap.
-            .contentShape(Rectangle())
-            .onTapGesture {
+    /// The Apple-style control layer: top bar, one big play / pause button
+    /// and the bottom line with the time and the three icons.
+    private var nativeControls: some View {
+        PlayerNativeControls(
+            playback: playback,
+            isFullscreen: isFullscreen,
+            onDismiss: onDismiss,
+            onToggleFullscreen: onToggleFullscreen,
+            onOpenSettings: {
+                isSettingsPresented = true
                 showControls = true
-                scheduleControlsHide()
+                hideControlsTask?.cancel()
+            },
+            onCast: onCast,
+            onToggleFill: {
+                withAnimation(BtbMotion.snappy) { isFill.toggle() }
+                showControls = true
             }
-        }
+        )
     }
 
     /// The picture is on a TV: the phone shows the remote instead.
@@ -1461,25 +1320,6 @@ private struct MobilePlaybackSettingsSheet: View {
                     }
                 }
 
-                if let onCast {
-                    Section {
-                        Button {
-                            dismiss()
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 350_000_000)
-                                onCast()
-                            }
-                        } label: {
-                            HStack {
-                                Image(systemName: "airplayvideo")
-                                    .foregroundStyle(AppTheme.text(scheme))
-                                Text("投屏到电视")
-                                    .foregroundStyle(AppTheme.text(scheme))
-                                Spacer()
-                            }
-                        }
-                    }
-                }
 
                 Section("弹幕") {
                     Toggle("显示弹幕", isOn: $playback.danmakuEnabled)
