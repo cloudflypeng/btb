@@ -32,7 +32,17 @@ struct MobileWeeklyView: View {
 
     @ViewBuilder
     private var content: some View {
-        if isLoading {
+        if LandingDebug.forceError {
+            MobileLandingErrorView {
+                Task { await load() }
+            }
+        } else if LandingDebug.forceEmpty {
+            MobileLandingStateView(
+                icon: "calendar",
+                title: LandingCopy.weeklyEmptyTitle,
+                subtitle: LandingCopy.weeklyEmptyAction
+            )
+        } else if isLoading {
             skeleton
         } else if hasError {
             MobileLandingErrorView {

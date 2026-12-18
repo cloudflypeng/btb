@@ -281,7 +281,17 @@ struct MobileSearchView: View {
                 Task { await model.selectSearchTab(value.modelTab) }
             }
 
-            if let error = model.searchError, currentResultsEmpty {
+            if LandingDebug.forceError {
+                MobileLandingErrorView(message: LandingCopy.errorTitle) {
+                    Task { await model.search() }
+                }
+            } else if LandingDebug.forceEmpty {
+                MobileLandingStateView(
+                    icon: "magnifyingglass",
+                    title: LandingCopy.searchEmptyTitle(keyword: model.activeSearchKeyword.isEmpty ? "关键词" : model.activeSearchKeyword),
+                    subtitle: LandingCopy.searchEmptyAction
+                )
+            } else if let error = model.searchError, currentResultsEmpty {
                 MobileLandingErrorView(message: LandingCopy.errorTitle) {
                     Task { await model.search() }
                 }

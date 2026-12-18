@@ -96,7 +96,19 @@ struct MobilePartitionLandingView: View {
 
     @ViewBuilder
     private var content: some View {
-        if isLoading && videos.isEmpty {
+        if LandingDebug.forceError {
+            MobileLandingErrorView {
+                Task { await load() }
+            }
+        } else if LandingDebug.forceEmpty {
+            MobileLandingStateView(
+                icon: "rectangle.on.rectangle",
+                title: LandingCopy.partitionEmptyTitle,
+                subtitle: LandingCopy.partitionEmptyAction,
+                actionTitle: LandingCopy.partitionEmptyAction,
+                action: { dismiss() }
+            )
+        } else if isLoading && videos.isEmpty {
             if skeletonEligible {
                 skeleton
             } else {

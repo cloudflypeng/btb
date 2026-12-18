@@ -80,7 +80,17 @@ struct MobileRankingView: View {
 
     @ViewBuilder
     private var content: some View {
-        if selection == .inflow {
+        if LandingDebug.forceError {
+            MobileLandingErrorView {
+                Task { await load() }
+            }
+        } else if LandingDebug.forceEmpty {
+            MobileLandingStateView(
+                icon: "chart.bar.xaxis",
+                title: LandingCopy.rankingEmptyTitle,
+                subtitle: LandingCopy.rankingEmptyAction
+            )
+        } else if selection == .inflow {
             MobileLandingStateView(
                 icon: "chart.bar.xaxis",
                 title: LandingCopy.rankingEmptyTitle,

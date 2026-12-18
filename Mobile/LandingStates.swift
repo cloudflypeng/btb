@@ -110,3 +110,13 @@ struct MobileLandingErrorView: View {
         )
     }
 }
+
+/// 调试开关：模拟器上用环境变量 BTB_DEBUG_STATE=empty / error 强制空态或错误态，方便验收截图。
+enum LandingDebug {
+    static var state: String? {
+        ProcessInfo.processInfo.environment["BTB_DEBUG_STATE"]
+    }
+
+    static var forceEmpty: Bool { state == "empty" }
+    static var forceError: Bool { state == "error" }
+}

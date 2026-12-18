@@ -29,9 +29,25 @@ struct MobilePushLandingView: View {
         MobileLandingHeader(title: "推送", onBack: { dismiss() })
     }
 
+    private func reload() async {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        entries = PlaceholderData.pushEntries
+        isLoading = false
+    }
+
     @ViewBuilder
     private var content: some View {
-        if isLoading {
+        if LandingDebug.forceError {
+            MobileLandingErrorView {
+                Task { await reload() }
+            }
+        } else if LandingDebug.forceEmpty {
+            MobileLandingStateView(
+                icon: "bell",
+                title: LandingCopy.pushEmptyTitle,
+                subtitle: LandingCopy.pushEmptyAction
+            )
+        } else if isLoading {
             skeleton
         } else if entries.isEmpty {
             MobileLandingStateView(
@@ -87,7 +103,7 @@ struct MobilePushLandingView: View {
                         Rectangle()
                             .fill(Bili.line(scheme))
                             .frame(height: 0.5)
-                            .padding(.leading, 58)
+                            .padding(.leading, 50)
                     }
                 }
             }
