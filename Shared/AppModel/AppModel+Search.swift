@@ -186,6 +186,9 @@ extension AppModel {
                 searchAllUsers = result.users
                 searchAllLiveRooms = result.liveRooms
                 searchAllArticles = result.articles
+                // 综合页还会渲染番剧和用户两组，这里一并给出。
+                searchMedia = result.bangumi + result.films
+                searchUsers = result.users
                 searchTotalResults = result.total
                 searchLoadedTabs.insert(tab)
                 return
@@ -265,37 +268,46 @@ extension AppModel {
         for pager in searchPagers.values { pager.reset() }
     }
 
+    /// 综合页结果。
+    ///
+    /// 这里不再走 `search.all`：那条路用的是 web 端点却没有带 web 的
+    /// Origin/Referer，B 站会当成默认的首页请求，返回热门内容而不是关键词结果
+    /// （表现就是「搜什么都返回热门视频」）。分类型的 `search.type` 会带上 web 头，
+    /// 所以综合页改成按类型分别取，再合并。
     func fetchSearchAll(keyword: String) async throws -> SearchAllResult {
-        let value = try await core.call("search.all", params: [
-            "keyword": .string(keyword),
-            "page": .number(1),
-            "page_size": .number(10),
-        ])
-        let response = try CoreCoding.decode(UpstreamResponse<SearchAllData>.self, from: value)
-        guard response.code == 0 else {
-            throw BBCoreError.upstream(code: response.code, message: response.message ?? "搜索失败")
-        }
-        if let voucher = response.data?.vVoucher, !voucher.isEmpty {
-            throw BBCoreError.upstream(code: -412, message: "请求过于频繁，请稍后再试")
-        }
-        let groups = response.data?.result ?? []
-
-        func groupItems(_ type: String) -> [JSONValue] {
-            groups.first(where: { $0.resultType == type })?.data?.arrayValue ?? []
-        }
-        func decodeGroup<T: Decodable>(_ type: T.Type, _ name: String) -> [T] {
-            groupItems(name).compactMap { try? CoreCoding.decode(type, from: $0) }
-        }
+        async let videos = fetchSearchTypeItems(SearchVideo.self, searchType: "video", keyword: keyword)
+        async let media = fetchSearchTypeItems(SearchMedia.self, searchType: "media_bangumi", keyword: keyword)
+        async let users = fetchSearchTypeItems(SearchUser.self, searchType: "bili_user", keyword: keyword)
 
         var result = SearchAllResult()
-        result.videos = decodeGroup(SearchVideo.self, "video").compactMap(VideoItem.init(search:))
-        result.bangumi = uniqueMedia(decodeGroup(SearchMedia.self, "media_bangumi"))
-        result.films = uniqueMedia(decodeGroup(SearchMedia.self, "media_ft"))
-        result.users = decodeGroup(SearchUser.self, "bili_user")
-        result.liveRooms = decodeGroup(SearchLiveRoom.self, "live_room")
-        result.articles = decodeGroup(SearchArticle.self, "article")
-        result.total = response.data?.numResults ?? 0
+        result.videos = ((try? await videos) ?? []).compactMap(VideoItem.init(search:))
+        result.bangumi = uniqueMedia((try? await media) ?? [])
+        result.users = (try? await users) ?? []
+        result.total = result.videos.count + result.bangumi.count + result.users.count
+        if result.isEmpty {
+            throw BBCoreError.upstream(code: -1, message: "搜索失败")
+        }
         return result
+    }
+
+    /// 按类型取一页搜索结果（走带 web 头的 `search.type`）。
+    private func fetchSearchTypeItems<T: Decodable>(
+        _ type: T.Type,
+        searchType: String,
+        keyword: String
+    ) async -> [T] {
+        let params: [String: JSONValue] = [
+            "keyword": .string(keyword),
+            "search_type": .string(searchType),
+            "page": .number(1),
+            "page_size": .number(10),
+        ]
+        guard let value = try? await core.call("search.type", params: params),
+              let response = try? CoreCoding.decode(UpstreamResponse<SearchPageData<T>>.self, from: value),
+              response.code == 0 else {
+            return []
+        }
+        return response.data?.result ?? []
     }
 
     func fetchSearchChunk(tab: SearchTab, page: Int) async throws -> SearchChunk {
