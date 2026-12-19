@@ -104,9 +104,9 @@ func run() error {
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 
-	bootCtx, cancelBoot := context.WithTimeout(ctx, 15*time.Second)
-	if err := client.EnsureBuvid(bootCtx); err != nil {
-		logger.Warn("buvid bootstrap failed; using a local buvid", "error", err)
+	bootCtx, cancelBoot := context.WithTimeout(ctx, 20*time.Second)
+	if err := client.Prepare(bootCtx); err != nil {
+		logger.Warn("bbcore bootstrap finished with errors", "error", err)
 	}
 	cancelBoot()
 

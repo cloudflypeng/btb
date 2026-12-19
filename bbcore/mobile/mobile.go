@@ -40,6 +40,10 @@ var (
 	eventHandler EventHandler
 )
 
+// rpcTimeout is the upper bound for one RPC call. The iOS app cannot cancel
+// a gomobile call, so the kernel has to end it by itself.
+const rpcTimeout = 12 * time.Second
+
 type runtime struct {
 	logger  *slog.Logger
 	logFile *os.File
@@ -180,11 +184,13 @@ func Start(dataDir string) error {
 		}
 	}()
 
+	rt.wg.Add(1)
 	go func() {
-		bootCtx, cancelBoot := context.WithTimeout(ctx, 15*time.Second)
+		defer rt.wg.Done()
+		bootCtx, cancelBoot := context.WithTimeout(ctx, 20*time.Second)
 		defer cancelBoot()
-		if err := client.EnsureBuvid(bootCtx); err != nil && ctx.Err() == nil {
-			logger.Warn("buvid bootstrap failed; using a local buvid", "error", err)
+		if err := client.Prepare(bootCtx); err != nil && ctx.Err() == nil {
+			logger.Warn("bbcore bootstrap finished with errors", "error", err)
 		}
 	}()
 
@@ -218,7 +224,16 @@ func Stop() {
 
 // Call invokes one method and returns its JSON-encoded result. An RPC error is
 // returned as an error whose text starts with the numeric JSON-RPC code.
+//
+// The call always ends: it runs under a context with a deadline so a hung
+// upstream request can never pin the RPC forever.
 func Call(method string, paramsJSON string) (string, error) {
+	return callRPC(context.Background(), method, paramsJSON)
+}
+
+// callRPC is Call with an explicit context. When the context carries a
+// deadline it is honoured, otherwise rpcTimeout is used as the upper bound.
+func callRPC(ctx context.Context, method string, paramsJSON string) (string, error) {
 	mu.Lock()
 	rt := running
 	mu.Unlock()
@@ -240,7 +255,13 @@ func Call(method string, paramsJSON string) (string, error) {
 		params = json.RawMessage(trimmed)
 	}
 
-	result, rpcErr := rt.server.Call(context.Background(), method, params)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+
+	result, rpcErr := rt.server.Call(callCtx, method, params)
 	if rpcErr != nil {
 		return "", fmt.Errorf("%d: %s", rpcErr.Code, rpcErr.Message)
 	}

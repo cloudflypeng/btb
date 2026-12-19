@@ -49,6 +49,17 @@ const (
 
 	UserAgent    = "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2"
 	UserAgentApp = "Mozilla/5.0 BiliDroid/8.43.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/8430300 channel/master innerVer/8430300 osVer/15 network/2"
+	// UserAgentWeb is the desktop browser User-Agent used by the WEB endpoint
+	// family (api.bilibili.com and the other web hosts). It is paired with the
+	// www.bilibili.com Origin/Referer below; never pair it with the app UA.
+	UserAgentWeb = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+	// WebOrigin/WebReferer belong to the web endpoint family.
+	WebOrigin  = "https://www.bilibili.com"
+	WebReferer = "https://www.bilibili.com/"
+	// LiveOrigin/LiveReferer belong to the live endpoint family.
+	LiveOrigin  = "https://live.bilibili.com"
+	LiveReferer = "https://live.bilibili.com/"
 
 	Statistics    = `{"appId":5,"platform":3,"version":"2.0.1","abtest":""}`
 	StatisticsApp = `{"appId":1,"platform":3,"version":"8.43.0","abtest":""}`
@@ -89,6 +100,19 @@ const (
 	// MemberAccountEndpoint validates a web cookie.
 	MemberAccountEndpoint = "/x/member/web/account"
 
+	// defaultHTTPTimeout is the OUTER cap for a whole request (all attempts).
 	defaultHTTPTimeout = 30 * time.Second
-	maxResponseBytes   = 64 << 20
+	// defaultRequestTimeout is the per-attempt timeout for a single upstream
+	// call. The outer cap above only matters if retries stack up.
+	defaultRequestTimeout = 10 * time.Second
+	// buvidWaitCap is how long the first request waits for the buvid
+	// bootstrap to finish before it continues without it.
+	buvidWaitCap = 5 * time.Second
+	// maxRetries is the number of EXTRA attempts for idempotent GET requests.
+	maxRetries = 2
+	// retryBaseDelay is the first backoff delay; it doubles per attempt and
+	// gets +/-50% jitter.
+	retryBaseDelay = 300 * time.Millisecond
+
+	maxResponseBytes = 64 << 20
 )

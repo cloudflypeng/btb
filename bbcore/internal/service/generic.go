@@ -42,6 +42,7 @@ func (s *Service) apiCall(ctx context.Context, raw json.RawMessage) (any, *jsonr
 	spec := bili.Spec{
 		Base:          base,
 		Path:          target,
+		Name:          strings.TrimPrefix(strings.TrimSpace(p.String("name")), "bili."),
 		Method:        p.String("method"),
 		Query:         p.Query("query"),
 		Form:          p.Query("form"),

@@ -93,6 +93,7 @@ func (s *Service) endpointRequest(ctx context.Context, name string, o requestOpt
 	spec := bili.Spec{
 		Base:          ep.Base,
 		Path:          ep.Path,
+		Name:          name,
 		Method:        o.method,
 		Query:         o.query,
 		Form:          o.form,
