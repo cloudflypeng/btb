@@ -511,9 +511,9 @@ struct MobileHomeLoginPromptCard: View {
             Button(action: onLogin) {
                 Text("登录")
                     .mobileHomeFont(MobileHomeType.caption)
-                    .foregroundStyle(Apple.accent(scheme))
+                    .foregroundStyle(.white)
                     .frame(width: 52, height: 30)
-                    .background(Apple.accentSoft(scheme), in: Capsule())
+                    .background(Apple.accent(scheme), in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)

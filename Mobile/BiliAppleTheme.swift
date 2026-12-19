@@ -44,8 +44,8 @@ enum Apple {
         static let glass = Color.white.opacity(0.55)
         /// 玻璃背景模糊强度 18。
         static let glassBlur: CGFloat = 18
-        /// 选中项高亮块：白 45%。
-        static let selectionFill = Color.white.opacity(0.45)
+        /// 选中项高亮块：淡粉底（粉 8%）。白 45% 落在白色玻璃上看不见，改用淡粉底。
+        static let selectionFill = Color(hex: 0xFB7299).opacity(0.08)
     }
 
     // MARK: - 颜色（深色）§1.2
@@ -194,7 +194,7 @@ extension Apple {
     static func systemBlue(_ scheme: ColorScheme) -> Color { Light.systemBlue }
     /// 玻璃覆色：浅色白 55%、深色黑 40%。
     static func glass(_ scheme: ColorScheme) -> Color { scheme == .dark ? Dark.glass : Light.glass }
-    /// 选中项高亮块：浅色白 45%、深色白 12%。
+    /// 选中项高亮块：浅色淡粉底（粉 8%）、深色白 12%。
     static func selectionFill(_ scheme: ColorScheme) -> Color { scheme == .dark ? Dark.selectionFill : Light.selectionFill }
 }
 

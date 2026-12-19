@@ -105,9 +105,9 @@ struct MobileHomeView: View {
                     followSection
                 }
                 .padding(.horizontal, Apple.Metric.pageMargin)
-                // 底部再留一个安全区：悬浮胶囊浮在安全区上方 14pt，
-                // 根视图只预留了「胶囊高 + 14」，这里补上安全区那一段。
-                .padding(.bottom, 34)
+                // 底部留出悬浮胶囊的高度、它的下边距和系统安全区，
+                // 最后一行内容不会被胶囊压住。
+                .padding(.bottom, Apple.Metric.contentBottomInset)
             }
             .scrollIndicators(.hidden)
             .refreshable {
@@ -219,9 +219,9 @@ struct MobileHomeView: View {
     }
 }
 
-// MARK: - 搜索条（首页专用样式：高 36、`cardInset` 底、圆角 10）
+// MARK: - 搜索条（系统 UISearchBar：样式与占位符行为都用系统的，不自绘一个像的）
 
-/// 顶部搜索条：放大镜左内 10 + 占位文案，整条可点。
+/// 顶部搜索条：系统 `UISearchBar`（minimal 样式）+ 占位文案，整条可点进搜索页。
 struct MobileHomeSearchBar: View {
     let text: String
     let action: () -> Void
@@ -229,25 +229,49 @@ struct MobileHomeSearchBar: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(Apple.label3(scheme))
-                Text(text)
-                    .mobileHomeFont(MobileHomeType.body)
-                    .foregroundStyle(Apple.label3(scheme))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 10)
+        MobileSystemSearchBar(placeholder: text, onTap: action)
             .frame(height: 36)
             .background(Apple.cardInset(scheme), in: RoundedRectangle(cornerRadius: Apple.Radius.searchBar, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: Apple.Radius.searchBar, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Apple.Radius.searchBar, style: .continuous))
+            .accessibilityLabel("搜索")
+    }
+}
+
+/// 系统搜索栏（`UISearchBar`，minimal 样式）：只用作入口展示，点击回到搜索页。
+struct MobileSystemSearchBar: UIViewRepresentable {
+    let placeholder: String
+    let onTap: () -> Void
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar(frame: .zero)
+        bar.searchBarStyle = .minimal
+        bar.placeholder = placeholder
+        bar.isUserInteractionEnabled = true
+        bar.delegate = context.coordinator
+        bar.searchTextField.backgroundColor = .clear
+        bar.searchTextField.textColor = UIColor.label
+        bar.searchTextField.leftView?.tintColor = UIColor.secondaryLabel
+        return bar
+    }
+
+    func updateUIView(_ uiView: UISearchBar, context: Context) {
+        uiView.placeholder = placeholder
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        let onTap: () -> Void
+        init(onTap: @escaping () -> Void) { self.onTap = onTap }
+
+        func searchBarShouldBeginEditing(_ searchBar: UISearchBar) -> Bool {
+            onTap()
+            return false
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("搜索")
+
+        func searchBar(_ searchBar: UISearchBar, didChangeText text: String) {
+            if !text.isEmpty { onTap() }
+        }
     }
 }
 

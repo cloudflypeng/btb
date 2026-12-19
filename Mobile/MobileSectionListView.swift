@@ -17,12 +17,6 @@ struct MobileSectionListView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Text(section.title)
-                    .mobileHomeFont(MobileHomeType.sectionTitle)
-                    .foregroundStyle(Apple.label(scheme))
-                    .padding(.top, 4)
-                    .padding(.bottom, 10)
-
                 content
             }
             .padding(.horizontal, Apple.Metric.pageMargin)
@@ -31,8 +25,10 @@ struct MobileSectionListView: View {
         }
         .background(Apple.bg(scheme).ignoresSafeArea())
         .scrollIndicators(.hidden)
+        // 原生导航栏：系统返回 chevron + 系统大标题模式，页面里不再自绘标题和返回按钮。
         .toolbar(.visible, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(section.title)
+        .navigationBarTitleDisplayMode(.large)
         .task(id: model.coreState) { await loadIfNeeded() }
     }
 
