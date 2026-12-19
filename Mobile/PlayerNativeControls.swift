@@ -12,6 +12,8 @@ import SwiftUI
 struct PlayerNativeControls: View {
     let playback: MobilePlaybackController
     var isFullscreen: Bool
+    /// 画面最亮处的亮度（0…1）：决定渐变兜底用 35% 还是 15% 黑。
+    var pictureBrightness: Double = 0
     /// The frame's shape: a portrait video sits inside the 16:9 canvas with
     /// black bars, and the controls line up with the picture, not the canvas.
     var pictureAspect: CGFloat = 16.0 / 9.0
@@ -25,16 +27,21 @@ struct PlayerNativeControls: View {
 
     @State private var isDragging = false
     @State private var rateToast: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    // MARK: - Palette（毛玻璃 + 白图标）
+    // MARK: - Palette（深色毛玻璃 + 白图标）
 
     private var iconColor: Color { .white }
     private var secondaryTextColor: Color { .white.opacity(0.78) }
     private var trackColor: Color { .white.opacity(0.3) }
     /// 已播部分也是白色（规格 §2：未播白 30%，已播白）。
     private var playedColor: Color { .white }
-    /// 兜底渐变：画面偏亮时白图标看不清，叠一层黑 25%（规格 §3）。
-    private var scrimColor: Color { .black.opacity(0.25) }
+    /// 渐变兜底：画面偏亮时白图标看不清，顶部 / 底部各叠一层黑（设计规格）。
+    ///
+    /// 强度随画面最亮处自适应：>0.6 用 35% 黑，否则 15% 黑——
+    /// 这样最暗的部分不会被压死。
+    private var scrimStrength: Double { pictureBrightness > 0.6 ? 0.35 : 0.15 }
+    private var scrimColor: Color { .black.opacity(scrimStrength) }
 
     // MARK: - Time
 
@@ -81,7 +88,8 @@ struct PlayerNativeControls: View {
             ZStack {
                 scrims
 
-                // 毛玻璃（regularMaterial）+ 白图标（规格 §3）。
+                // 深色毛玻璃：控制层跑在深色外观下，白图标与文字始终压得住
+                // （浅色画面上原来的浅色材质会变成一块白板）。
                 Rectangle()
                     .fill(.regularMaterial)
                     .allowsHitTesting(false)
@@ -97,12 +105,6 @@ struct PlayerNativeControls: View {
                 .padding(.top, isFullscreen ? 6 : 2)
                 .padding(.bottom, isFullscreen ? 10 : 6)
 
-                // The scrub HUD sits above the picture, not over the controls.
-                if playback.isScrubbing {
-                    scrubHUD
-                        .transition(.opacity)
-                }
-
                 if let rateToast {
                     Text(rateToast)
                         .font(.system(size: 14, weight: .semibold))
@@ -116,6 +118,8 @@ struct PlayerNativeControls: View {
                 }
             }
         }
+        // 控制层跑在深色外观下：材质是深色的，菜单也是深色的。
+        .environment(\.colorScheme, .dark)
     }
 
     /// The controls sit on the picture: a portrait video leaves black bars at
@@ -125,6 +129,8 @@ struct PlayerNativeControls: View {
         isFullscreen ? 20.0 : 12.0
     }
 
+    /// 顶部 64（盖住顶栏）+ 底部 120（盖住进度条与底行），透明 → 黑。
+    /// 强度随画面最亮处自适应（35% / 15%）。
     private var scrims: some View {
         VStack(spacing: 0) {
             LinearGradient(
@@ -132,7 +138,7 @@ struct PlayerNativeControls: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: isFullscreen ? 120 : 96)
+            .frame(height: 64)
 
             Spacer(minLength: 0)
 
@@ -141,7 +147,7 @@ struct PlayerNativeControls: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: isFullscreen ? 130 : 108)
+            .frame(height: 120)
         }
         .allowsHitTesting(false)
     }
@@ -320,6 +326,8 @@ struct PlayerNativeControls: View {
                     .accessibilityHidden(true)
             }
         }
+        // 150ms scale 0.9→1 + 淡入（减弱动态效果时直接出现）。
+        .animation(reduceMotion ? nil : MobileMotion.pauseTriangleIn, value: playback.isPlaying)
     }
 
     // MARK: - Bottom
@@ -344,6 +352,8 @@ struct PlayerNativeControls: View {
     private var playButton: some View {
         Button {
             playback.togglePlayback()
+            // 播放 / 暂停：选择类触感（规格 §5）。
+            MobileHaptics.selection()
         } label: {
             Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 24, weight: .regular))
@@ -362,6 +372,7 @@ struct PlayerNativeControls: View {
                 Button {
                     playback.setRate(rate)
                     showRateToast()
+                    MobileHaptics.selection()
                 } label: {
                     if abs(playback.playbackRate - rate) < 0.001 {
                         Label(Self.rateText(rate), systemImage: "checkmark")
@@ -392,6 +403,7 @@ struct PlayerNativeControls: View {
                 ForEach(playback.qualities) { quality in
                     Button {
                         Task { await playback.switchQuality(quality) }
+                        MobileHaptics.selection()
                     } label: {
                         if playback.selectedQuality?.id == quality.id {
                             Label(Self.qualityText(quality), systemImage: "checkmark")
@@ -432,12 +444,12 @@ struct PlayerNativeControls: View {
     }
 
     private func showRateToast() {
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : MobileMotion.hudFade) {
             rateToast = "\(Self.rateText(playback.playbackRate)) 倍速中"
         }
         Task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            withAnimation(.easeIn(duration: 0.25)) {
+            withAnimation(reduceMotion ? nil : MobileMotion.fadeOut) {
                 rateToast = nil
             }
         }
@@ -455,6 +467,19 @@ struct PlayerNativeControls: View {
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
+                    // 时间气泡：进度条上方 8，高 24，圆角 6，黑 80%（规格 §2 表）。
+                    if playback.isScrubbing {
+                        Text(elapsedText)
+                            .font(.system(size: 12, weight: .regular).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .frame(height: 24)
+                            .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .fixedSize()
+                            .position(x: knobCentre(in: geo.size.width), y: -20)
+                            .transition(.opacity)
+                    }
+
                     Capsule()
                         .fill(trackColor)
                         .frame(height: isDragging ? 6 : 4)
@@ -488,6 +513,8 @@ struct PlayerNativeControls: View {
                             playback.finishScrub()
                         }
                 )
+                // 滑块出现 120ms 缩放 0→1，轨道同时加粗到 6。
+                .animation(reduceMotion ? nil : MobileMotion.knobIn, value: isDragging)
             }
             .frame(height: 24)
 
@@ -512,20 +539,9 @@ struct PlayerNativeControls: View {
         }
     }
 
-    /// The time that follows the finger, above the picture's top edge.
-    private var scrubHUD: some View {
-        VStack {
-            Text(elapsedText)
-                .font(.system(size: 22, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 40)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    /// 滑块中心的 x（时间气泡跟着它走）。
+    private func knobCentre(in width: CGFloat) -> CGFloat {
+        min(max(width * fraction - 7, 0), max(width - 14, 0)) + 7
     }
 
     private func toggleSubtitles() {

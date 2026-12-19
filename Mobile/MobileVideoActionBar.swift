@@ -31,10 +31,11 @@ struct MobileVideoActionBar: View {
         .padding(.horizontal, Apple.Metric.pageMargin)
         .padding(.top, Apple.Metric.Grid.xs)
         .padding(.bottom, Apple.Metric.Grid.md)
-        .sensoryFeedback(.success, trigger: tripleTick)
+        .sensoryFeedback(.impact(weight: .medium), trigger: tripleTick)
         // C4: quiet confirmation for the actions that change server state.
-        .sensoryFeedback(.success, trigger: coined) { _, new in new > 0 }
-        .sensoryFeedback(.success, trigger: favorited) { _, new in new }
+        // 点赞 / 投币 / 收藏成功：**medium**（规格 §3），一次操作只发一次。
+        .sensoryFeedback(.impact(weight: .medium), trigger: coined) { _, new in new > 0 }
+        .sensoryFeedback(.impact(weight: .medium), trigger: favorited) { _, new in new }
         .sensoryFeedback(.selection, trigger: model.watchLaterVideos.contains(video.bvid)) { _, saved in saved }
         .task {
             if model.hasAccount, model.favoriteFolders.isEmpty {
@@ -71,7 +72,7 @@ struct MobileVideoActionBar: View {
                 isTriplePressing = pressing
             }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: isPressingLike) { _, pressing in pressing }
+        .sensoryFeedback(.impact(weight: .medium), trigger: liked) { _, new in new }
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("长按一键三连")
     }

@@ -309,24 +309,28 @@ struct MobileHomeRailCard: View {
                 cover
                     .padding(.bottom, 8)
 
-                Text(entry.video.title)
-                    .mobileHomeFont(Apple.Typeface.cardTitle)
-                    .foregroundStyle(Apple.label(scheme))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+                // 卡内文字区左右内缩 16（文字宽 183）；封面不内缩，
+                // 否则文字会紧贴封面边缘、与 hero 卡的 16 内缩对不齐。
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(entry.video.title)
+                        .mobileHomeFont(Apple.Typeface.cardTitle)
+                        .foregroundStyle(Apple.label(scheme))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                Text(entry.subtitle)
-                    .mobileHomeFont(Apple.Typeface.caption)
-                    .foregroundStyle(Apple.label2(scheme))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.top, 4)
+                    Text(entry.subtitle)
+                        .mobileHomeFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label2(scheme))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.top, 4)
+                }
+                .padding(.horizontal, Apple.Metric.cardPadH)
             }
-            // 卡内文字区左右内缩 16（文字宽 183），底部内缩 12。
-            .padding(.horizontal, Apple.Metric.cardPadH)
+            // 底部内缩 12。
             .padding(.bottom, Apple.Metric.cardPadBottom)
             .frame(width: Apple.Metric.railCardW, alignment: .leading)
             .contentShape(Rectangle())

@@ -70,6 +70,8 @@ final class MobilePlaybackController: NSObject {
     private(set) var nextVideo: VideoItem?
     private(set) var autoplayCountdown: Int?
     private(set) var isPiPActive = false
+    /// 画面**最亮处**的亮度（0…1）：控制层的渐变兜底据此在 35% / 15% 黑之间选。
+    private(set) var pictureBrightness: Double = 0
     private(set) var localJob: DownloadJob?
 
     var isLocalPlayback: Bool { localJob != nil }
@@ -103,6 +105,9 @@ final class MobilePlaybackController: NSObject {
     /// AirPlay: the route picker hands playback to a TV, and the page swaps the
     /// picture for a cast panel while it is there.
     @ObservationIgnored private var externalPlaybackObservation: NSKeyValueObservation?
+    /// 亮度采样：给 `AVPlayerItem` 挂一个视频输出，量渲染出来的帧。
+    @ObservationIgnored private var videoOutput: AVPlayerItemVideoOutput?
+    @ObservationIgnored private var brightnessTask: Task<Void, Never>?
     /// Lock screen / Control Center / Dynamic Island mirroring (B5).
     @ObservationIgnored private let nowPlaying = PlaybackNowPlaying()
 
@@ -267,6 +272,7 @@ final class MobilePlaybackController: NSObject {
             newPlayer.isMuted = isMuted
             newPlayer.defaultRate = Float(playbackRate)
             player = newPlayer
+            attachBrightnessOutput(to: item)
             observeExternalPlayback(newPlayer)
             watch(item: item, seekTo: 0, autoplay: true)
             return
@@ -378,6 +384,7 @@ final class MobilePlaybackController: NSObject {
         newPlayer.isMuted = isMuted
         newPlayer.defaultRate = Float(playbackRate)
         player = newPlayer
+        attachBrightnessOutput(to: item)
         observeExternalPlayback(newPlayer)
         sessionID = stream.sessionID
         #if DEBUG
@@ -388,6 +395,82 @@ final class MobilePlaybackController: NSObject {
         if let oldSession {
             Task { await model.stopStream(sessionID: oldSession) }
         }
+    }
+
+    // MARK: - 画面亮度采样
+
+    /// 挂一个视频输出，量**渲染出来的帧**的最亮处亮度。
+    ///
+    /// 控制层的渐变兜底（顶部 64 / 底部 120 的透明 → 黑）需要知道画面亮不亮：
+    /// 最亮处 > 0.6 用 35% 黑，否则 15%（这样最暗的部分不会被压死）。
+    private func attachBrightnessOutput(to item: AVPlayerItem) {
+        brightnessTask?.cancel()
+        brightnessTask = nil
+        videoOutput = nil
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        item.add(output)
+        videoOutput = output
+        brightnessTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self, let player = self.player else { continue }
+                // 拷贝像素缓存很重，放到后台线程做。
+                let sampled = await Task.detached(priority: .utility) {
+                    Self.sampleBrightness(output: output, player: player)
+                }.value
+                guard !Task.isCancelled, let sampled else { continue }
+                // 变化太小就不发通知，避免控制层反复重绘。
+                guard abs(sampled - self.pictureBrightness) > 0.02 else { continue }
+                self.pictureBrightness = sampled
+            }
+        }
+    }
+
+    /// 取一帧，采样 16×9 个点，算 Rec.709 亮度，取 90 分位当作「画面最亮处」。
+    private nonisolated static func sampleBrightness(output: AVPlayerItemVideoOutput, player: AVPlayer) -> Double? {
+        let itemTime = player.currentTime()
+        guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return nil }
+        var displayTime = CMTime.zero
+        guard let buffer = output.copyPixelBuffer(
+            forItemTime: itemTime,
+            itemTimeForDisplay: &displayTime
+        ) else { return nil }
+        return brightestLuminance(of: buffer)
+    }
+
+    private nonisolated static func brightestLuminance(of buffer: CVPixelBuffer) -> Double? {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard width > 0, height > 0 else { return nil }
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        let columns = 16
+        let rows = 9
+        var values: [Double] = []
+        values.reserveCapacity(columns * rows)
+        for row in 0..<rows {
+            let y = min((row * 2 + 1) * height / (rows * 2), height - 1)
+            for column in 0..<columns {
+                let x = min((column * 2 + 1) * width / (columns * 2), width - 1)
+                let offset = y * stride + x * 4
+                let blue = Double(pixels[offset])
+                let green = Double(pixels[offset + 1])
+                let red = Double(pixels[offset + 2])
+                let luma = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0
+                values.append(luma)
+            }
+        }
+        guard !values.isEmpty else { return nil }
+        values.sort()
+        // 90 分位当作「画面最亮处」：个别高光像素不会把整幅画面判成亮。
+        let index = min(Int(Double(values.count - 1) * 0.9), values.count - 1)
+        return values[index]
     }
 
     /// Waits for the item to become playable via KVO (B2). Polling
@@ -762,6 +845,9 @@ final class MobilePlaybackController: NSObject {
     private func teardownPlayer() {
         externalPlaybackObservation?.invalidate()
         externalPlaybackObservation = nil
+        brightnessTask?.cancel()
+        brightnessTask = nil
+        videoOutput = nil
         if isCasting { updateCasting(false) }
         clearStatusObservation()
         removeEndObserver()

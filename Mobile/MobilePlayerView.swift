@@ -45,6 +45,9 @@ struct MobilePlayerView: View {
     /// Pulling the picture down moves the page toward the exit; no button sits
     /// on the video any more.
     @State private var dismissOffset: CGFloat = 0
+    /// 减弱动态效果时，播放页用淡出而不是位移离场。
+    @State private var isPageFading = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// DLNA casting: discovery, the session, and the sheet that drives them.
     @State private var cast = MobileCastController()
 
@@ -68,6 +71,8 @@ struct MobilePlayerView: View {
                 // The page recedes as it is pulled away, so the drag reads as
                 // "this screen is leaving", not "the video is moving".
                 .scaleEffect(max(1 - dismissOffset / 4_000, 0.9))
+                // 减弱动态效果：没有位移，只淡出。
+                .opacity(isPageFading ? 0 : 1)
         }
         .statusBarHidden(isLandscape)
         .onAppear { MobileOrientation.shared.setAllowsLandscape(true) }
@@ -163,7 +168,7 @@ struct MobilePlayerView: View {
                 fillsScreen: isLandscape,
                 isFill: $isFill,
                 dismissOffset: $dismissOffset,
-                onDismiss: closePlayer,
+                onDismiss: { closePlayer(animated: true) },
                 onCast: { openCastSheet() },
                 onOpenShareSheet: { presentedSheet = .share }
             )
@@ -178,7 +183,22 @@ struct MobilePlayerView: View {
 
     /// Leaves the page and ends the playback with it: no audio keeps running
     /// behind the home feed, no floating window.
-    private func closePlayer() {
+    ///
+    /// - Parameter animated: 跟手下滑收起时为 true。减弱动态效果下改成淡出，
+    ///   不做位移（规格 §6）。
+    private func closePlayer(animated: Bool = false) {
+        if animated, reduceMotion {
+            withAnimation(.easeOut(duration: 0.25)) { isPageFading = true }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 260_000_000)
+                finishClose()
+            }
+            return
+        }
+        finishClose()
+    }
+
+    private func finishClose() {
         playback.stop()
         model.closeVideo(bvid: video.bvid)
         router.dismiss()
@@ -1384,11 +1404,13 @@ struct MobilePlayerCanvas: View {
 
     @Environment(AppModel.self) private var model
     @State private var showControls = true
-    @State private var stepFeedbackVisible = false
     @State private var hideControlsTask: Task<Void, Never>?
     @State private var isComposerPresented = false
     /// 视频区的等待状态机（设计规格 §2 / §4）。
     @State private var wait = MobileWaitMachine()
+    /// 手势层与 SwiftUI 层之间的共享状态（HUD、缩放胶囊、画面亮度）。
+    @State private var overlay = PlayerOverlayState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -1414,34 +1436,25 @@ struct MobilePlayerCanvas: View {
                 playback: playback,
                 showControls: $showControls,
                 isFill: $isFill,
-                stepFeedbackVisible: $stepFeedbackVisible,
+                dismissOffset: $dismissOffset,
+                overlay: overlay,
                 // #6 (revised): one tap only brings the controls in or out;
                 // play / pause needs the deliberate double tap.
-                onSingleTap: {
-                    guard playback.isReady else { return }
-                    withAnimation(BtbMotion.snappy) { showControls.toggle() }
-                    if showControls {
-                        scheduleControlsHide()
-                    } else {
-                        hideControlsTask?.cancel()
-                    }
-                },
-                onDoubleTap: { zone in
-                    guard playback.isReady else { return }
-                    switch zone {
-                    case .rewind: playback.seekBy(-10)
-                    case .forward: playback.seekBy(10)
-                    case .toggle: playback.togglePlayback()
-                    }
-                    withAnimation(BtbMotion.snappy) { showControls = true }
-                    scheduleControlsHide()
-                },
+                onSingleTap: { handleSingleTap() },
+                onDoubleTap: { zone in handleDoubleTap(zone) },
+                onDismissPull: { pull in handleDismissPull(pull) },
+                onDismissResult: { committed in handleDismissResult(committed) },
+                onPinch: { magnification in handlePinch(magnification) },
                 allowsDismissDrag: !isFullscreen,
-                allowsEdgeDismiss: isFullscreen,
-                dismissOffset: $dismissOffset,
-                onDismiss: onDismiss
+                allowsEdgeDismiss: isFullscreen
             )
             .allowsHitTesting(!casting)
+
+            // 画面亮度：只调视频这一层，不改屏幕亮度（规格 §2.2）。
+            if overlay.videoBrightness < 0.999 {
+                Color.black.opacity(1 - overlay.videoBrightness)
+                    .allowsHitTesting(false)
+            }
 
             if playback.danmakuEnabled, playback.isReady, !casting {
                 DanmakuOverlay(
@@ -1500,6 +1513,11 @@ struct MobilePlayerCanvas: View {
                 nativeControls
                     .transition(.opacity)
             }
+
+            // ±10 秒 / 亮度 / 音量 / 2 倍速 / 缩放胶囊的提示层：
+            // 必须压在控制层**之上**，否则会被控制层的深色材质盖住。
+            PlayerFeedbackLayer(overlay: overlay)
+                .allowsHitTesting(false)
         }
         .clipped()
         .mobileWait(
@@ -1509,11 +1527,27 @@ struct MobilePlayerCanvas: View {
         )
         .onChange(of: playback.isReady) { _, ready in
             guard ready else { return }
-            showControls = true
+            setControlsVisible(true)
             scheduleControlsHide()
         }
-        .onChange(of: playback.isPlaying) { _, _ in
-            scheduleControlsHide()
+        .onChange(of: playback.isPlaying) { _, playing in
+            if playing {
+                scheduleControlsHide()
+            } else {
+                // 暂停：控制层保持显示，**不自动隐藏**（规格 §1.4）。
+                hideControlsTask?.cancel()
+                hideControlsTask = nil
+                setControlsVisible(true)
+            }
+        }
+        .onChange(of: playback.isScrubbing) { _, scrubbing in
+            // 拖进度条时不自动隐藏；松手后重新计时（规格 §1.4）。
+            if scrubbing {
+                hideControlsTask?.cancel()
+                hideControlsTask = nil
+            } else {
+                scheduleControlsHide()
+            }
         }
         .onDisappear {
             hideControlsTask?.cancel()
@@ -1531,15 +1565,86 @@ struct MobilePlayerCanvas: View {
         PlayerNativeControls(
             playback: playback,
             isFullscreen: isFullscreen,
+            pictureBrightness: playback.pictureBrightness,
             onDismiss: onDismiss,
             onToggleFullscreen: onToggleFullscreen,
             onOpenShareSheet: {
-                showControls = true
+                setControlsVisible(true)
                 hideControlsTask?.cancel()
                 onOpenShareSheet?()
             },
             onCast: onCast
         )
+    }
+
+    // MARK: - 控制层显隐与自动隐藏
+
+    /// 控制层出现 200ms ease-out，隐藏 250ms ease-in；
+    /// 减弱动态效果时**直接切换**（无过渡）。
+    private func setControlsVisible(_ visible: Bool) {
+        let animation: Animation? = reduceMotion
+            ? nil
+            : (visible ? MobileMotion.controlLayerIn : MobileMotion.controlLayerOut)
+        withAnimation(animation) { showControls = visible }
+    }
+
+    /// 单击：立即切换控制层显隐（0 延迟），并从**单击生效那一刻**起算 1.6 秒。
+    private func handleSingleTap() {
+        guard playback.isReady else { return }
+        let next = !showControls
+        setControlsVisible(next)
+        if next {
+            scheduleControlsHide()
+        } else {
+            hideControlsTask?.cancel()
+            hideControlsTask = nil
+        }
+    }
+
+    /// 双击：在单击之上**叠加**反馈，不撤销单击已发生的行为。
+    private func handleDoubleTap(_ zone: PlayerDoubleTapZone) {
+        guard playback.isReady else { return }
+        switch zone {
+        case .rewind: playback.seekBy(-10)
+        case .forward: playback.seekBy(10)
+        case .toggle: playback.togglePlayback()
+        }
+        // 单击已经切换过一次控制层，这里不再切换，只把自动隐藏的计时重新起算。
+        scheduleControlsHide()
+    }
+
+    /// 捏合：适应 / 填充，弹一下缩放提示胶囊。
+    private func handlePinch(_ magnification: CGFloat) {
+        guard playback.isReady else { return }
+        let shouldFill = magnification > 1.05 ? true
+            : (magnification < 0.95 ? false : !isFill)
+        withAnimation(reduceMotion ? nil : MobileMotion.controlLayerIn) { isFill = shouldFill }
+        overlay.showZoom(shouldFill ? "填充屏幕" : "适应屏幕")
+        MobileHaptics.selection()
+    }
+
+    // MARK: - 跟手下滑收起
+
+    /// 跟手：页面跟着手指走（减弱动态效果时只保留滑动手势，不位移）。
+    private func handleDismissPull(_ pull: CGFloat) {
+        guard !reduceMotion else { return }
+        dismissOffset = pull
+    }
+
+    /// 抬手：按速度决定完成或弹回（spring 0.38 / 0.86）。
+    private func handleDismissResult(_ committed: Bool) {
+        if committed {
+            if reduceMotion {
+                // 减弱动态效果：改为淡入淡出（无位移跟手），仍可滑、仍可松手完成。
+                onDismiss()
+            } else {
+                withAnimation(MobileMotion.dismissPanel) { dismissOffset = 1_000 }
+                onDismiss()
+            }
+        } else {
+            // 拖到一半松手：弹回。
+            withAnimation(reduceMotion ? nil : MobileMotion.dismissPanel) { dismissOffset = 0 }
+        }
     }
 
     /// 视频区「重试」：立刻回到转圈态，并重新解析一次。
@@ -1606,8 +1711,8 @@ struct MobilePlayerCanvas: View {
         // over showing / hiding the controls — play and pause still drive the TV.
         .contentShape(Rectangle())
         .onTapGesture {
-            withAnimation(BtbMotion.snappy) { showControls.toggle() }
-            if showControls { scheduleControlsHide() }
+            setControlsVisible(!showControls)
+            if showControls { scheduleControlsHide() } else { hideControlsTask?.cancel() }
         }
         .transition(.opacity)
     }
@@ -1653,18 +1758,14 @@ struct MobilePlayerCanvas: View {
 
     private func scheduleControlsHide() {
         hideControlsTask?.cancel()
-        guard playback.isPlaying, !playback.isScrubbing, !isComposerPresented else {
-            showControls = true
-            return
-        }
-        // Playing: the picture is what matters, so the chrome leaves quickly.
-        // Paused: the guard above keeps it up until the user moves on.
-        hideControlsTask = Task {
+        hideControlsTask = nil
+        // 暂停时不计时；拖动进度条时不计时（松手后重新计时）。
+        guard playback.isPlaying, !playback.isScrubbing, !isComposerPresented else { return }
+        // 1.6 秒后自动隐藏：计时从**单击生效那一刻**起算。
+        hideControlsTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_600_000_000)
             guard !Task.isCancelled, playback.isPlaying, !playback.isScrubbing else { return }
-            withAnimation(BtbMotion.snappy) {
-                showControls = false
-            }
+            setControlsVisible(false)
         }
     }
 }

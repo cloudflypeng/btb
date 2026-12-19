@@ -44,6 +44,27 @@ enum MobileMotion {
     /// 骨架 → 内容交叉淡入（180ms，与 `fade` 同参数，语义单独命名）。
     static var skeletonFade: Animation { .easeOut(duration: 0.18) }
 
+    // MARK: - 播放页（规格 §4）
+
+    /// 控制层出现：200ms ease-out，透明度 0→1。
+    static var controlLayerIn: Animation { .easeOut(duration: 0.20) }
+    /// 控制层隐藏：250ms ease-in（含材质与渐变）。
+    static var controlLayerOut: Animation { .easeIn(duration: 0.25) }
+    /// 进度条滑块出现：120ms 缩放 0→1。
+    static var knobIn: Animation { .easeOut(duration: 0.12) }
+    /// ±10 秒提示：120ms 淡入。
+    static var stepIn: Animation { .easeOut(duration: 0.12) }
+    /// ±10 秒提示：200ms 淡出。
+    static var stepOut: Animation { .easeIn(duration: 0.20) }
+    /// 2 倍速 / HUD 提示：150ms 淡入。
+    static var hudFade: Animation { .easeOut(duration: 0.15) }
+    /// 缩放胶囊：150ms 淡入（减弱动态效果时不弹跳）。
+    static var capsuleFade: Animation { .easeOut(duration: 0.15) }
+    /// 暂停大三角：150ms scale 0.9→1 + 淡入。
+    static var pauseTriangleIn: Animation { .easeOut(duration: 0.15) }
+    /// 跟手下滑收起：spring(0.38, 0.86)，抬手按速度决定完成或回弹。
+    static var dismissPanel: Animation { .spring(response: 0.38, dampingFraction: 0.86) }
+
     /// 系统「减弱动态效果」是否开启。
     static var reduceMotion: Bool {
         #if canImport(UIKit)
