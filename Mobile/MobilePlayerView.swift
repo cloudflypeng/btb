@@ -15,6 +15,8 @@ struct MobilePlayerView: View {
     @Environment(MobileRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
     @State private var isTitleExpanded = false
+    /// 简介是否展开。
+    @State private var isDescExpanded = false
     /// 简介 / 评论：两个内容区互斥显示（规格 §1.1）。
     @State private var infoTab: PlayerInfoTab = .intro
     /// 评论输入（规格 §1.2）。
@@ -171,7 +173,7 @@ struct MobilePlayerView: View {
                 videoDetails
             }
         }
-        .background(Bili.canvas(scheme))
+        .background(Apple.bg(scheme))
     }
 
     /// Leaves the page and ends the playback with it: no audio keeps running
@@ -196,7 +198,7 @@ struct MobilePlayerView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .background(Bili.canvas(scheme))
+        .background(Apple.bg(scheme))
         .safeAreaInset(edge: .bottom, spacing: 0) {
             commentInputInset
         }
@@ -221,9 +223,10 @@ struct MobilePlayerView: View {
                     MobileFailureBanner { retryWatchPage() }
                 }
             }
-            ownerRow
             titleSection
             statsRow
+            ownerRow
+            descSection
             actionSection
             relatedSection
         }
@@ -290,7 +293,7 @@ struct MobilePlayerView: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Bili.line(scheme))
+                .fill(Apple.sep(scheme))
                 .frame(height: 0.5)
         }
     }
@@ -313,8 +316,8 @@ struct MobilePlayerView: View {
     private func infoTabButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 15, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                .appleFont(Apple.Typeface.body)
+                .foregroundStyle(selected ? Apple.accent(scheme) : Apple.label2(scheme))
                 .frame(height: 44)
                 .overlay(alignment: .bottom) {
                     if selected {
@@ -331,12 +334,13 @@ struct MobilePlayerView: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text("评论")
-                    .font(.system(size: 15, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                    .appleFont(Apple.Typeface.body)
+                    .foregroundStyle(selected ? Apple.accent(scheme) : Apple.label2(scheme))
                 if model.commentTotal > 0 {
                     Text(MobileFormat.count(model.commentTotal))
-                        .font(.system(size: 12))
-                        .foregroundStyle(selected ? Bili.pink : Bili.ink3(scheme))
+                        .appleFont(Apple.Typeface.meta)
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? Apple.accent(scheme) : Apple.label3(scheme))
                 }
             }
             .frame(height: 44)
@@ -353,7 +357,7 @@ struct MobilePlayerView: View {
     /// 选中 tab 下的 20×3 圆角 2 下划线。
     private var tabUnderline: some View {
         RoundedRectangle(cornerRadius: 2, style: .continuous)
-            .fill(Bili.pink)
+            .fill(Apple.accent(scheme))
             .frame(width: 20, height: 3)
     }
 
@@ -363,10 +367,10 @@ struct MobilePlayerView: View {
         } label: {
             ZStack {
                 Circle()
-                    .fill(Bili.canvasAlt(scheme))
+                    .fill(Apple.cardInset(scheme))
                     .frame(width: 38, height: 38)
                 BiliDanmakuIcon()
-                    .foregroundStyle(playback.danmakuEnabled ? Bili.ink2(scheme) : Bili.ink3(scheme))
+                    .foregroundStyle(playback.danmakuEnabled ? Apple.label2(scheme) : Apple.label3(scheme))
                     .frame(width: 24, height: 24)
             }
             .frame(width: 44, height: 44)
@@ -381,7 +385,7 @@ struct MobilePlayerView: View {
     // MARK: - UP 行
 
     private var ownerRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Apple.Metric.Grid.md) {
             Button {
                 guard let mid = ownerMid else { return }
                 router.pushUP(MobileUPRoute(mid: mid, name: ownerName, avatarURL: ownerAvatar))
@@ -395,23 +399,25 @@ struct MobilePlayerView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(ownerName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1)
+                    .truncationMode(.tail)
 
                 Text(ownerSubline)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Bili.ink3(scheme))
+                    .appleFont(Apple.Typeface.meta)
+                    .foregroundStyle(Apple.label3(scheme))
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: Apple.Metric.Grid.sm)
 
             followButton
         }
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .padding(.top, Apple.Metric.Grid.sm)
+        .padding(.bottom, Apple.Metric.Grid.sm)
     }
 
     private var ownerSubline: String {
@@ -438,9 +444,9 @@ struct MobilePlayerView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 Text(followed ? "已关注" : "关注")
-                    .font(.system(size: 13, weight: .semibold))
+                    .appleFont(Apple.Typeface.body)
             }
-            .foregroundStyle(followed ? Bili.ink2(scheme) : Color.white)
+            .foregroundStyle(followed ? Apple.label2(scheme) : Color.white)
             .padding(.leading, followed ? 14 : 12)
             .padding(.trailing, 14)
             .frame(height: 24)
@@ -448,9 +454,9 @@ struct MobilePlayerView: View {
                 if followed {
                     Capsule()
                         .fill(Color.clear)
-                        .overlay(Capsule().strokeBorder(Bili.ink2(scheme), lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(Apple.label2(scheme), lineWidth: 1))
                 } else {
-                    Capsule().fill(Bili.pink)
+                    Capsule().fill(Apple.accent(scheme))
                 }
             }
             .contentShape(Capsule())
@@ -474,14 +480,15 @@ struct MobilePlayerView: View {
 
     // MARK: - 标题
 
+    /// 标题 `cardTitle` 17/22，多行（批 B §2.7）。
     private var titleSection: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .top, spacing: Apple.Metric.Grid.sm) {
             Text(displayTitle)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Bili.ink(scheme))
-                .lineSpacing(4)
-                .lineLimit(isTitleExpanded ? nil : 2)
+                .appleFont(Apple.Typeface.cardTitle)
+                .foregroundStyle(Apple.label(scheme))
+                .lineLimit(isTitleExpanded ? nil : 3)
                 .multilineTextAlignment(.leading)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -490,16 +497,16 @@ struct MobilePlayerView: View {
             } label: {
                 Image(systemName: isTitleExpanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 16))
-                    .foregroundStyle(Bili.ink3(scheme))
-                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Apple.label3(scheme))
+                    .frame(width: Apple.Metric.hitArea, height: Apple.Metric.hitArea)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isTitleExpanded ? "收起标题" : "展开标题")
         }
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .padding(.top, Apple.Metric.Grid.sm)
+        .padding(.bottom, Apple.Metric.Grid.xs)
     }
 
     // MARK: - 数据行
@@ -527,8 +534,9 @@ struct MobilePlayerView: View {
         return ago.isEmpty ? nil : ago
     }
 
+    /// 数据行 `meta` 12/16 `label3`：「播放量 · 弹幕 · 收藏于…」（批 B §2.7）。
     private var statsRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Apple.Metric.Grid.xs) {
             if viewsCount > 0 {
                 HStack(spacing: 3) {
                     Image(systemName: "play.fill")
@@ -543,16 +551,85 @@ struct MobilePlayerView: View {
                     Text(MobileFormat.count(danmakuCount))
                 }
             }
+            if let favoriteCount {
+                Text("收藏 \(MobileFormat.count(favoriteCount))")
+            }
             if let publishDateText {
                 Text(publishDateText)
             }
         }
-        .font(.system(size: 12))
+        .appleFont(Apple.Typeface.meta)
         .monospacedDigit()
-        .foregroundStyle(Bili.ink3(scheme))
+        .foregroundStyle(Apple.label3(scheme))
         .lineLimit(1)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .truncationMode(.tail)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .padding(.bottom, Apple.Metric.Grid.sm)
+    }
+
+    /// 收藏数（数据行里的「收藏 N」）。
+    private var favoriteCount: Int? {
+        guard let favorite = detail?.stat?.favorite, favorite > 0 else { return nil }
+        return favorite
+    }
+
+    /// 简介 `body` 15/20，最多 4 行 + 「展开」（批 B §2.7）。
+    private var descSection: some View {
+        let text = descText
+        return Group {
+            if text.isEmpty {
+                EmptyView()
+            } else {
+                VStack(alignment: .leading, spacing: Apple.Metric.Grid.xs) {
+                    Text(text)
+                        .appleFont(Apple.Typeface.body)
+                        .foregroundStyle(Apple.label2(scheme))
+                        .lineLimit(isDescExpanded ? nil : 4)
+                        .multilineTextAlignment(.leading)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if isDescExpanded {
+                        Button {
+                            withAnimation(BtbMotion.snappy) { isDescExpanded = false }
+                        } label: {
+                            Text("收起")
+                                .appleFont(Apple.Typeface.meta)
+                                .foregroundStyle(Apple.accent(scheme))
+                                .frame(minHeight: Apple.Metric.hitArea)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            withAnimation(BtbMotion.snappy) { isDescExpanded = true }
+                        } label: {
+                            Text("展开")
+                                .appleFont(Apple.Typeface.meta)
+                                .foregroundStyle(Apple.accent(scheme))
+                                .frame(minHeight: Apple.Metric.hitArea)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(descNeedsExpand ? 1 : 0)
+                        .allowsHitTesting(descNeedsExpand)
+                    }
+                }
+                .padding(.horizontal, Apple.Metric.pageMargin)
+                .padding(.bottom, Apple.Metric.Grid.sm)
+            }
+        }
+    }
+
+    /// 简介文案。
+    private var descText: String {
+        (detail?.desc ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 简介是否超过 4 行（粗判：超过 120 个字符就当作需要展开）。
+    private var descNeedsExpand: Bool {
+        descText.count > 120
     }
 
     // MARK: - 操作栏
@@ -566,7 +643,7 @@ struct MobilePlayerView: View {
                 onShare: { presentedSheet = .share }
             )
             Rectangle()
-                .fill(Bili.canvasAlt(scheme))
+                .fill(Apple.cardInset(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(height: 6)
         }
@@ -592,8 +669,8 @@ struct MobilePlayerView: View {
     private var commentsHeader: some View {
         HStack {
             Text(commentsTabTitle)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Bili.ink(scheme))
+                .appleFont(Apple.Typeface.cardTitle)
+                .foregroundStyle(Apple.label(scheme))
 
             Spacer(minLength: 0)
 
@@ -618,8 +695,8 @@ struct MobilePlayerView: View {
                 }
             } label: {
                 Text(PlayerCopy.commentSortTitle)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink3(scheme))
+                    .appleFont(Apple.Typeface.caption)
+                    .foregroundStyle(Apple.label3(scheme))
                     .frame(height: 26)
                     .contentShape(Rectangle())
             }
@@ -704,10 +781,10 @@ struct MobilePlayerView: View {
         VStack(spacing: 12) {
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.system(size: 32))
-                .foregroundStyle(Bili.ink3(scheme))
+                .foregroundStyle(Apple.label3(scheme))
             Text(PlayerCopy.commentsEmptyTitle)
                 .font(.system(size: 13))
-                .foregroundStyle(Bili.ink3(scheme))
+                .foregroundStyle(Apple.label3(scheme))
             Button {
                 if model.hasAccount {
                     isCommentFieldFocused = true
@@ -717,7 +794,7 @@ struct MobilePlayerView: View {
             } label: {
                 Text(PlayerCopy.commentsEmptyAction)
                     .font(.system(size: 13))
-                    .foregroundStyle(Bili.pink)
+                    .foregroundStyle(Apple.accent(scheme))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -786,17 +863,17 @@ struct MobilePlayerView: View {
             HStack(spacing: 6) {
                 Text("登录")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Bili.pink)
+                    .foregroundStyle(Apple.accent(scheme))
                 Text("查看更多评论")
                     .font(.system(size: 15))
-                    .foregroundStyle(Bili.ink(scheme))
+                    .foregroundStyle(Apple.label(scheme))
             }
             .frame(maxWidth: .infinity)
             .frame(height: 50)
-            .background(Bili.canvas(scheme))
+            .background(Apple.bg(scheme))
             .overlay(alignment: .top) {
                 Rectangle()
-                    .fill(Bili.line(scheme))
+                    .fill(Apple.sep(scheme))
                     .frame(height: 0.5)
             }
             .contentShape(Rectangle())
@@ -810,8 +887,8 @@ struct MobilePlayerView: View {
 
             HStack(spacing: 6) {
                 TextField(commentPlaceholder, text: $commentText, axis: .vertical)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.caption)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1...3)
                     .focused($isCommentFieldFocused)
                     .accessibilityLabel(PlayerCopy.commentInputLabel)
@@ -822,7 +899,7 @@ struct MobilePlayerView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14))
-                            .foregroundStyle(Bili.ink3(scheme))
+                            .foregroundStyle(Apple.label3(scheme))
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
@@ -833,7 +910,7 @@ struct MobilePlayerView: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 36)
             .background(
-                Bili.canvasAlt(scheme),
+                Apple.cardInset(scheme),
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
 
@@ -841,10 +918,10 @@ struct MobilePlayerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Bili.canvas(scheme))
+        .background(Apple.bg(scheme))
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(Bili.line(scheme))
+                .fill(Apple.sep(scheme))
                 .frame(height: 0.5)
         }
     }
@@ -866,7 +943,7 @@ struct MobilePlayerView: View {
         } label: {
             ZStack {
                 Circle()
-                    .fill(canSendComment ? Bili.pink : Bili.pink.opacity(0.3))
+                    .fill(canSendComment ? Apple.accent(scheme) : Apple.accent(scheme).opacity(0.3))
                     .frame(width: 32, height: 32)
                 if model.isPostingComment {
                     ProgressView()
@@ -902,21 +979,21 @@ struct MobilePlayerView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("相关推荐")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                 Spacer(minLength: 0)
                 Text("自动连播 ›")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink3(scheme))
+                    .appleFont(Apple.Typeface.caption)
+                    .foregroundStyle(Apple.label3(scheme))
             }
             .frame(height: 26)
 
             relatedBody
                 .padding(.top, 8)
         }
-        .padding(.top, 14)
-        .padding(.bottom, 30)
-        .padding(.horizontal, 16)
+        .padding(.top, Apple.Metric.Grid.md)
+        .padding(.bottom, Apple.Metric.Grid.xl)
+        .padding(.horizontal, Apple.Metric.pageMargin)
     }
 
     @ViewBuilder
@@ -927,8 +1004,8 @@ struct MobilePlayerView: View {
                 .padding(.vertical, 18)
         } else if model.relatedVideos.isEmpty {
             Text("暂无相关推荐")
-                .font(.system(size: 13))
-                .foregroundStyle(Bili.ink3(scheme))
+                .appleFont(Apple.Typeface.caption)
+                .foregroundStyle(Apple.label3(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(height: 64)
         } else {
@@ -970,12 +1047,13 @@ private struct MobileCommentRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(comment.author)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Bili.ink2(scheme))
+                        .appleFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label2(scheme))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     Text(comment.timeText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .appleFont(Apple.Typeface.meta)
+                        .foregroundStyle(Apple.label3(scheme))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -999,27 +1077,28 @@ private struct MobileCommentRow: View {
 
     private var message: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // 评论正文 `body` 15/20，最多 3 行（展开后不限），批 B §1.3。
             Text(comment.message)
-                .font(.system(size: 14))
-                .lineSpacing(6)
-                .foregroundStyle(Bili.ink(scheme))
-                .lineLimit(isExpanded ? nil : 2)
+                .appleFont(Apple.Typeface.body)
+                .foregroundStyle(Apple.label(scheme))
+                .lineLimit(isExpanded ? nil : 3)
                 .multilineTextAlignment(.leading)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
 
             if canExpand {
                 Button {
                     withAnimation(BtbMotion.snappy) { isExpanded.toggle() }
                 } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: Apple.Metric.Grid.xs) {
                         Text(isExpanded ? PlayerCopy.commentCollapse : PlayerCopy.commentExpand)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Bili.ink3(scheme))
+                            .appleFont(Apple.Typeface.meta)
+                            .foregroundStyle(Apple.accent(scheme))
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                             .font(.system(size: 12))
-                            .foregroundStyle(Bili.ink3(scheme))
+                            .foregroundStyle(Apple.accent(scheme))
                     }
-                    .frame(minHeight: 28)
+                    .frame(minHeight: Apple.Metric.hitArea)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1043,12 +1122,12 @@ private struct MobileCommentRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(reply.author)
                             .font(.system(size: 12))
-                            .foregroundStyle(Bili.ink2(scheme))
+                            .foregroundStyle(Apple.label2(scheme))
                             .lineLimit(1)
                         Text(reply.message)
                             .font(.system(size: 13))
                             .lineSpacing(6)
-                            .foregroundStyle(Bili.ink2(scheme))
+                            .foregroundStyle(Apple.label2(scheme))
                             .lineLimit(1)
                     }
                 }
@@ -1060,7 +1139,7 @@ private struct MobileCommentRow: View {
                 } label: {
                     Text(PlayerCopy.commentRepliesAll(comment.replyCount))
                         .font(.system(size: 13))
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .foregroundStyle(Apple.label3(scheme))
                         .frame(minHeight: 28)
                         .contentShape(Rectangle())
                 }
@@ -1080,9 +1159,9 @@ private struct MobileCommentRow: View {
                 onReply?()
             } label: {
                 Text(PlayerCopy.commentReply)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink3(scheme))
-                    .frame(minWidth: 44, minHeight: 30)
+                    .appleFont(Apple.Typeface.caption)
+                    .foregroundStyle(Apple.label3(scheme))
+                    .frame(minWidth: Apple.Metric.hitArea, minHeight: Apple.Metric.hitArea)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1097,12 +1176,13 @@ private struct MobileCommentRow: View {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: comment.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.system(size: 14))
+                        .font(.system(size: 18, weight: .regular))
                     Text(MobileFormat.count(comment.likeCount))
-                        .font(.system(size: 12))
+                        .appleFont(Apple.Typeface.meta)
+                        .monospacedDigit()
                 }
-                .foregroundStyle(comment.isLiked ? Bili.pink : Bili.ink3(scheme))
-                .frame(minWidth: 44, minHeight: 30)
+                .foregroundStyle(comment.isLiked ? Apple.accent(scheme) : Apple.label3(scheme))
+                .frame(minWidth: Apple.Metric.hitArea, minHeight: Apple.Metric.hitArea)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1125,7 +1205,7 @@ private struct MobileCommentRow: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14))
-                    .foregroundStyle(Bili.ink3(scheme))
+                    .foregroundStyle(Apple.label3(scheme))
                     .frame(width: 44, height: 30)
                     .contentShape(Rectangle())
             }
@@ -1146,21 +1226,22 @@ struct MobileVideoRow: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(video.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Bili.ink(scheme))
-                    .lineSpacing(2)
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 3) {
+                HStack(spacing: Apple.Metric.Grid.xs) {
                     Image(systemName: "person")
                         .font(.system(size: 12))
                     Text(video.ownerName)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .font(.system(size: 12))
-                .foregroundStyle(Bili.ink3(scheme))
+                .appleFont(Apple.Typeface.caption)
+                .foregroundStyle(Apple.label3(scheme))
 
                 statsLine
             }
@@ -1168,7 +1249,7 @@ struct MobileVideoRow: View {
 
             Image(systemName: "ellipsis")
                 .font(.system(size: 13))
-                .foregroundStyle(Bili.ink3(scheme))
+                .foregroundStyle(Apple.label3(scheme))
                 .frame(width: 20, alignment: .trailing)
                 .padding(.top, 32)
         }
@@ -1181,14 +1262,9 @@ struct MobileVideoRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .resumeProgress(for: video.bvid, cornerRadius: 6)
             .overlay(alignment: .bottomTrailing) {
-                if !video.durationText.isEmpty {
-                    Text(video.durationText)
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Bili.badgeFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .padding(4)
+                let duration = MobileFormat.durationText(video.durationText)
+                if !duration.isEmpty {
+                    AppleDurationBadge(text: duration)
                 }
             }
     }
@@ -1211,10 +1287,11 @@ struct MobileVideoRow: View {
                 }
             }
         }
-        .font(.system(size: 12))
+        .appleFont(Apple.Typeface.meta)
         .monospacedDigit()
-        .foregroundStyle(Bili.ink3(scheme))
+        .foregroundStyle(Apple.label3(scheme))
         .lineLimit(1)
+        .truncationMode(.tail)
     }
 }
 struct MobileVideoPlayer: View {

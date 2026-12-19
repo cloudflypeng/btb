@@ -14,25 +14,12 @@ enum MobileHotTabCopy {
     static let errorAction = "重试"
 }
 
-/// 热门榜的播放量 / 弹幕量格式化（规格 §2.2）：
-/// ≥1 万显示「316.4万」，<1 万显示整数千分位（如「8,314」）。
+/// 热门榜的播放量 / 弹幕量格式化。
+///
+/// 统一走 `MobileFormat.count`（批 B §1.4）：`<1万` 显数字（无千分位）、
+/// `万` / `亿` 一位小数，数字与单位之间不加空格。
 enum MobileHotTabCount {
     static func text(_ count: Int) -> String {
-        let value = Double(count)
-        if value >= 100_000_000 {
-            return String(format: "%.1f亿", value / 100_000_000)
-        }
-        if value >= 10_000 {
-            return String(format: "%.1f万", value / 10_000)
-        }
-        return grouped(count)
-    }
-
-    private static func grouped(_ count: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        return formatter.string(from: NSNumber(value: count)) ?? "\(count)"
+        MobileFormat.count(count)
     }
 }

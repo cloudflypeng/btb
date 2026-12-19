@@ -320,27 +320,4 @@ extension View {
     }
 }
 
-enum MobileFormat {
-    static func count(_ count: Int) -> String {
-        let value = Double(count)
-        if value >= 100_000_000 {
-            return String(format: "%.1f亿", value / 100_000_000)
-        }
-        if value >= 10_000 {
-            return String(format: "%.1f万", value / 10_000)
-        }
-        return "\(count)"
-    }
-
-    static func seconds(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = total % 3600 / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%d:%02d", minutes, secs)
-    }
-}
+// 数字 / 时间格式统一放在 `Mobile/MobileFormat.swift`（批 B §1.4），全 App 共用。

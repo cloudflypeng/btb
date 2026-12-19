@@ -30,9 +30,13 @@ struct MobileRootView: View {
             get: { router.selectedTab },
             set: { tab in
                 if tab == router.selectedTab {
+                    // 点当前 Tab：不重复切换（也不滚到顶）。
                     router.retapToken += 1
+                } else {
+                    router.selectedTab = tab
+                    // Tab 切换：selection 触感（规格 §3）。
+                    MobileHaptics.selection()
                 }
-                router.selectedTab = tab
             }
         )
     }
@@ -89,11 +93,19 @@ struct MobileRootView: View {
                 hidden: router.tabBarHidden || keyboardVisible
             ) { tab in
                 if tab == router.selectedTab {
+                    // 点当前 Tab：不重复切换（也不滚到顶）。
                     router.retapToken += 1
                 } else {
                     router.selectedTab = tab
+                    // Tab 切换：selection 触感（规格 §3）。
+                    MobileHaptics.selection()
                 }
             }
+            // Tab 选中块：淡入 150ms；减弱动态效果时直接切换（无动画）。
+            .animation(
+                MobileMotion.reduceMotion ? nil : MobileMotion.selectionFade,
+                value: router.selectedTab
+            )
         }
         .tint(Bili.ink(scheme))
         .background(Bili.canvas(scheme))
@@ -120,7 +132,7 @@ struct MobileRootView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .animation(BtbMotion.snappy, value: model.toastMessage)
+        .animation(MobileMotion.snappy, value: model.toastMessage)
         .overlay {
             launchOverlay
         }

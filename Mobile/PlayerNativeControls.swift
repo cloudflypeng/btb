@@ -1,13 +1,14 @@
+import AVKit
 import SwiftUI
 
 /// The Apple-style control layer for the player.
 ///
-/// Layout (design spec `design-player-controls-apple.md`):
-/// a top bar (back / subtitles / AirPlay / more), one big play-pause button in
-/// the middle, and a bottom line with the time, the speed, the settings and
-/// the full-screen button, with the scrubber under it.
+/// 版面与尺寸的唯一出处是 `design-player-controls-apple.md`（批 B / 批 C 共用）：
+/// 顶栏左「返回」、右「投屏（系统 `AVRoutePickerView`）」、右「更多」（字幕与弹幕设置
+/// 都在这个系统菜单里）；底行是播放键、倍速、清晰度、全屏；**中央没有 88 圆键**，
+/// 只在暂停时显示 72 白色三角。
 ///
-/// The layer floats over the picture and never takes layout height.
+/// 手势行为冻结在 `PlayerGestureOverlay` 里，本文件只负责控件的视觉与命中区。
 struct PlayerNativeControls: View {
     let playback: MobilePlaybackController
     var isFullscreen: Bool
@@ -16,30 +17,24 @@ struct PlayerNativeControls: View {
     var pictureAspect: CGFloat = 16.0 / 9.0
     var onDismiss: () -> Void
     var onToggleFullscreen: () -> Void
-    /// 分享 · 更多弹层：控制层的「更多」(⋯) 与底部齿轮都调起它。
+    /// 「播放设置 · 分享」弹层（信息区操作栏的「分享」也调起它）。
     var onOpenShareSheet: () -> Void
+    /// 自家 DLNA 投屏（系统 AirPlay 之外的路径）。
     var onCast: (() -> Void)?
     var onToggleFill: (() -> Void)?
 
     @State private var isDragging = false
     @State private var rateToast: String?
 
-    // MARK: - Palette
+    // MARK: - Palette（毛玻璃 + 白图标）
 
-    // One appearance for every picture: white glyphs, a strong scrim under
-    // them, so they read on a bright frame and on the canvas' black bars.
     private var iconColor: Color { .white }
     private var secondaryTextColor: Color { .white.opacity(0.78) }
     private var trackColor: Color { .white.opacity(0.3) }
-    private var playedColor: Color { Bili.pink }
-    private var buttonFill: Color { .white.opacity(0.18) }
-    private var buttonStroke: Color { .white.opacity(0.25) }
-    private var buttonShadow: Color { .black.opacity(0.35) }
-    private var scrimColor: Color { .black.opacity(0.62) }
-
-    /// A soft black edge keeps the white glyphs readable on a bright frame.
-    private var glyphShadow: Color { .black.opacity(0.85) }
-    private var glyphShadowRadius: CGFloat { 4 }
+    /// 已播部分也是白色（规格 §2：未播白 30%，已播白）。
+    private var playedColor: Color { .white }
+    /// 兜底渐变：画面偏亮时白图标看不清，叠一层黑 25%（规格 §3）。
+    private var scrimColor: Color { .black.opacity(0.25) }
 
     // MARK: - Time
 
@@ -47,20 +42,9 @@ struct PlayerNativeControls: View {
         playback.isScrubbing ? playback.scrubTime : playback.currentTime
     }
 
-    private var elapsedText: String { Self.clock(elapsedSeconds) }
-    private var durationText: String { Self.clock(playback.duration) }
-
-    private static func clock(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
-        let total = Int(seconds)
-        let hours = total / 3600
-        let minutes = total % 3600 / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        }
-        return String(format: "%02d:%02d", minutes, secs)
-    }
+    /// 进度条两侧的时间：`meta` 12/16 等宽数字，格式 `01:23` / `04:55`。
+    private var elapsedText: String { MobileFormat.clock(elapsedSeconds) }
+    private var durationText: String { MobileFormat.clock(playback.duration) }
 
     private var fraction: Double {
         guard playback.duration > 0 else { return 0 }
@@ -68,13 +52,27 @@ struct PlayerNativeControls: View {
     }
 
     private var rateLabel: String {
-        String(format: "%.2g 倍速", playback.playbackRate)
+        Self.rateText(playback.playbackRate)
     }
 
     private var rates: [Double] { [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] }
 
     private var hasSubtitles: Bool { !playback.subtitles.isEmpty }
     private var subtitlesOn: Bool { playback.selectedSubtitle != nil }
+
+    /// 清晰度入口的文字：`1080P`（规格 §2：清晰度显示「1080P」）。
+    private var qualityLabel: String {
+        if let label = playback.localQualityLabel { return label }
+        if let selected = playback.selectedQuality { return Self.qualityText(selected) }
+        if let first = playback.qualities.first { return Self.qualityText(first) }
+        return "自动"
+    }
+
+    private static func qualityText(_ quality: PlaybackQuality) -> String {
+        if let height = quality.height, height > 0 { return "\(height)P" }
+        let base = quality.label ?? "自动"
+        return base.components(separatedBy: " · ").first ?? base
+    }
 
     // MARK: - Body
 
@@ -83,10 +81,15 @@ struct PlayerNativeControls: View {
             ZStack {
                 scrims
 
+                // 毛玻璃（regularMaterial）+ 白图标（规格 §3）。
+                Rectangle()
+                    .fill(.regularMaterial)
+                    .allowsHitTesting(false)
+
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 0)
-                    centerButton
+                    pauseTriangle
                     Spacer(minLength: 0)
                     bottomArea
                 }
@@ -94,11 +97,11 @@ struct PlayerNativeControls: View {
                 .padding(.top, isFullscreen ? 6 : 2)
                 .padding(.bottom, isFullscreen ? 10 : 6)
 
-            // The scrub HUD sits above the picture, not over the controls.
-            if playback.isScrubbing {
-                scrubHUD
-                    .transition(.opacity)
-            }
+                // The scrub HUD sits above the picture, not over the controls.
+                if playback.isScrubbing {
+                    scrubHUD
+                        .transition(.opacity)
+                }
 
                 if let rateToast {
                     Text(rateToast)
@@ -107,8 +110,7 @@ struct PlayerNativeControls: View {
                         .padding(.horizontal, 16)
                         .frame(height: 36)
                         .background(Color.black.opacity(0.75), in: Capsule())
-                        // Sits 24pt above the centre button so it never covers it:
-                        // half the button (44) + 24 + half the toast (18).
+                        // Sits 24pt above the centre so it never covers the pause triangle.
                         .offset(y: -86)
                         .transition(.opacity)
                 }
@@ -144,7 +146,7 @@ struct PlayerNativeControls: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Top bar
+    // MARK: - Top bar（返回在左；投屏与更多在右）
 
     private var topBar: some View {
         HStack(spacing: 0) {
@@ -152,7 +154,6 @@ struct PlayerNativeControls: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(iconColor)
-                    .shadow(color: glyphShadow, radius: glyphShadowRadius)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -162,120 +163,199 @@ struct PlayerNativeControls: View {
 
             Spacer(minLength: 0)
 
-            // The button keeps its place whether or not this video has a
-            // subtitle track; without one it is drawn as unavailable.
-            Button {
-                toggleSubtitles()
-            } label: {
-                Image(systemName: subtitlesOn ? "captions.bubble.fill" : "captions.bubble")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(hasSubtitles ? iconColor : iconColor.opacity(0.3))
-                    .shadow(color: glyphShadow, radius: glyphShadowRadius)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!hasSubtitles)
-            .accessibilityLabel("字幕")
-            .accessibilityValue(hasSubtitles ? (subtitlesOn ? "开" : "关") : "不可用")
-            .accessibilityHint("开启或关闭字幕")
-
-            if let onCast {
-                Button(action: onCast) {
-                    Image(systemName: "airplayvideo")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(iconColor)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            // 投屏：系统原生 `AVRoutePickerView`（规格 §2 / §9）。
+            AirPlayRoutePicker()
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
                 .accessibilityLabel("投屏")
                 .accessibilityHint("投屏到电视")
-            }
 
             moreMenu
         }
     }
 
-    /// 「更多」(⋯)：与信息区操作栏的「分享」是同一个 sheet（规格 §3）。
+    /// 「更多」(⋯)：系统菜单样式（`UIMenu`），字幕开关与弹幕设置都搬进这里（规格 §2.1）。
     private var moreMenu: some View {
-        Button {
-            onOpenShareSheet()
+        Menu {
+            // 字幕（带开关状态）。
+            Button {
+                toggleSubtitles()
+            } label: {
+                if subtitlesOn {
+                    Label("字幕", systemImage: "checkmark")
+                } else {
+                    Text("字幕")
+                }
+            }
+            .disabled(!hasSubtitles)
+
+            if hasSubtitles, playback.subtitles.count > 1 {
+                Menu("字幕轨道") {
+                    ForEach(playback.subtitles) { subtitle in
+                        Button {
+                            Task { await playback.loadSubtitle(subtitle) }
+                        } label: {
+                            if playback.selectedSubtitle?.id == subtitle.id {
+                                Label(subtitle.displayLabel, systemImage: "checkmark")
+                            } else {
+                                Text(subtitle.displayLabel)
+                            }
+                        }
+                    }
+                    Button("关闭字幕") {
+                        Task { await playback.loadSubtitle(nil) }
+                    }
+                }
+            }
+
+            // 弹幕设置（子菜单）。
+            Menu("弹幕设置") {
+                Button {
+                    playback.danmakuEnabled.toggle()
+                } label: {
+                    if playback.danmakuEnabled {
+                        Label("显示弹幕", systemImage: "checkmark")
+                    } else {
+                        Text("显示弹幕")
+                    }
+                }
+
+                Menu("透明度") {
+                    ForEach(Self.danmakuOpacities, id: \.self) { value in
+                        Button {
+                            playback.danmakuOpacity = value
+                        } label: {
+                            if abs(playback.danmakuOpacity - value) < 0.01 {
+                                Label("\(Int(value * 100))%", systemImage: "checkmark")
+                            } else {
+                                Text("\(Int(value * 100))%")
+                            }
+                        }
+                    }
+                }
+
+                Menu("字号") {
+                    ForEach(Self.danmakuFontScales, id: \.self) { value in
+                        Button {
+                            playback.danmakuFontScale = value
+                        } label: {
+                            if abs(playback.danmakuFontScale - value) < 0.01 {
+                                Label(Self.fontScaleText(value), systemImage: "checkmark")
+                            } else {
+                                Text(Self.fontScaleText(value))
+                            }
+                        }
+                    }
+                }
+
+                Menu("速度") {
+                    ForEach(Self.danmakuSpeeds, id: \.self) { value in
+                        Button {
+                            playback.danmakuSpeed = value
+                        } label: {
+                            if abs(playback.danmakuSpeed - value) < 0.01 {
+                                Label(Self.speedText(value), systemImage: "checkmark")
+                            } else {
+                                Text(Self.speedText(value))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 播放设置（倍速 / 自动连播 / 清晰度 / 分享）并入本菜单（规格 §2.1）。
+            Button {
+                onOpenShareSheet()
+            } label: {
+                Label("播放设置与分享", systemImage: "gearshape")
+            }
+
+            if let onCast {
+                Button {
+                    onCast()
+                } label: {
+                    Label("投屏", systemImage: "airplayvideo")
+                }
+            }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(iconColor)
-                .shadow(color: glyphShadow, radius: glyphShadowRadius)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("更多")
-        .accessibilityHint("打开分享与更多")
+        .accessibilityHint("字幕与弹幕设置")
     }
 
-    // MARK: - Centre
+    private static let danmakuOpacities: [Double] = [0.25, 0.5, 0.75, 1.0]
+    private static let danmakuFontScales: [Double] = [0.6, 0.8, 1.0, 1.2, 1.4, 1.6]
+    private static let danmakuSpeeds: [Double] = [0.5, 1.0, 1.5, 2.0]
 
-    private var centerButton: some View {
-        Button {
-            playback.togglePlayback()
-        } label: {
-            Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(iconColor)
-                .frame(width: 88, height: 88)
-                .background(buttonFill, in: Circle())
-                .overlay {
-                    Circle().strokeBorder(buttonStroke, lineWidth: 1)
-                }
-                .shadow(color: buttonShadow, radius: 18, y: 0)
-                .contentShape(Circle())
+    private static func fontScaleText(_ value: Double) -> String {
+        switch value {
+        case ..<0.7: return "小"
+        case ..<0.9: return "较小"
+        case ..<1.1: return "标准"
+        case ..<1.3: return "较大"
+        default: return "大"
         }
-        .buttonStyle(PressScaleStyle(scale: 0.94, duration: 0.12))
-        .accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
+    }
+
+    private static func speedText(_ value: Double) -> String {
+        String(format: "%.1fx", value)
+    }
+
+    // MARK: - Centre（没有 88 圆键；只在暂停时显示 72 白色三角）
+
+    private var pauseTriangle: some View {
+        Group {
+            if !playback.isPlaying {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 72, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     // MARK: - Bottom
 
     private var bottomArea: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Text("\(elapsedText) / \(durationText)")
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundStyle(secondaryTextColor)
-                    .shadow(color: glyphShadow, radius: glyphShadowRadius)
-                    .accessibilityLabel("当前时间 \(elapsedText)，总时长 \(durationText)")
+        VStack(spacing: 8) {
+            scrubber
+
+            HStack(spacing: 0) {
+                playButton
 
                 Spacer(minLength: 0)
 
                 rateMenu
-
-                Button(action: onOpenShareSheet) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(iconColor)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("播放设置")
-
-                Button(action: onToggleFullscreen) {
-                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(iconColor)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("全屏")
-                .accessibilityHint("进入全屏")
+                qualityMenu
+                fullscreenButton
             }
-
-            scrubber
         }
     }
 
+    /// 播放 / 暂停：底部左，`play.fill` / `pause.fill` 24 白，命中区 44×44。
+    private var playButton: some View {
+        Button {
+            playback.togglePlayback()
+        } label: {
+            Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 24, weight: .regular))
+                .foregroundStyle(iconColor)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
+    }
+
+    /// 倍速入口：文字「1.0x」，`body` 15/20 Medium 白。
     private var rateMenu: some View {
         Menu {
             ForEach(rates, id: \.self) { rate in
@@ -291,16 +371,60 @@ struct PlayerNativeControls: View {
                 }
             }
         } label: {
-            Image(systemName: "gauge.with.dots.needle.67percent")
-                .font(.system(size: 20, weight: .medium))
+            Text(rateLabel)
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(iconColor)
-                .shadow(color: glyphShadow, radius: glyphShadowRadius)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("倍速")
         .accessibilityValue(rateLabel)
         .accessibilityHint("调整播放速度")
+    }
+
+    /// 清晰度入口：文字「1080P」，`body` 15/20 Medium 白。
+    private var qualityMenu: some View {
+        Menu {
+            if playback.qualities.isEmpty {
+                Text("暂无可用清晰度")
+            } else {
+                ForEach(playback.qualities) { quality in
+                    Button {
+                        Task { await playback.switchQuality(quality) }
+                    } label: {
+                        if playback.selectedQuality?.id == quality.id {
+                            Label(Self.qualityText(quality), systemImage: "checkmark")
+                        } else {
+                            Text(Self.qualityText(quality))
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text(qualityLabel)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(iconColor)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("清晰度")
+        .accessibilityValue(qualityLabel)
+        .accessibilityHint("切换清晰度")
+    }
+
+    private var fullscreenButton: some View {
+        Button(action: onToggleFullscreen) {
+            Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(iconColor)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("全屏")
+        .accessibilityHint("进入全屏")
     }
 
     private static func rateText(_ rate: Double) -> String {
@@ -320,47 +444,63 @@ struct PlayerNativeControls: View {
     }
 
     /// The scrubber: a four-point track with a round knob that only shows
-    /// while the finger is down.
+    /// while the finger is down. 轨道 4 高（拖动时 6），滑块 14 白。
     private var scrubber: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(trackColor)
-                    .frame(height: 4)
+        HStack(spacing: 8) {
+            Text(elapsedText)
+                .font(.system(size: 12, weight: .regular).monospacedDigit())
+                .foregroundStyle(secondaryTextColor)
+                .fixedSize()
+                .accessibilityHidden(true)
 
-                Capsule()
-                    .fill(playedColor)
-                    .frame(width: max(geo.size.width * fraction, 0), height: 4)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(trackColor)
+                        .frame(height: isDragging ? 6 : 4)
 
-                Circle()
-                    .fill(.white)
-                    .frame(width: 14, height: 14)
-                    .shadow(color: .white.opacity(0.3), radius: 2)
-                    .scaleEffect(isDragging ? 1 : 0)
-                    .offset(x: min(max(geo.size.width * fraction - 7, 0), geo.size.width - 14))
-            }
-            .frame(height: 14)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard playback.duration > 0 else { return }
-                        if !playback.isScrubbing {
-                            playback.isScrubbing = true
+                    Capsule()
+                        .fill(playedColor)
+                        .frame(width: max(geo.size.width * fraction, 0), height: isDragging ? 6 : 4)
+
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 14, height: 14)
+                        .shadow(color: .white.opacity(0.3), radius: 2)
+                        .scaleEffect(isDragging ? 1 : 0)
+                        .offset(x: min(max(geo.size.width * fraction - 7, 0), geo.size.width - 14))
+                }
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard playback.duration > 0 else { return }
+                            if !playback.isScrubbing {
+                                playback.isScrubbing = true
+                            }
+                            isDragging = true
+                            let x = min(max(value.location.x, 0), geo.size.width)
+                            playback.scrubTime = Double(x / max(geo.size.width, 1)) * playback.duration
                         }
-                        isDragging = true
-                        let x = min(max(value.location.x, 0), geo.size.width)
-                        playback.scrubTime = Double(x / max(geo.size.width, 1)) * playback.duration
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                        playback.finishScrub()
-                    }
-            )
+                        .onEnded { _ in
+                            isDragging = false
+                            playback.finishScrub()
+                        }
+                )
+            }
+            .frame(height: 24)
+
+            Text(durationText)
+                .font(.system(size: 12, weight: .regular).monospacedDigit())
+                .foregroundStyle(secondaryTextColor)
+                .fixedSize()
+                .accessibilityHidden(true)
         }
-        .frame(height: 14)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("播放进度")
-        .accessibilityValue("\(elapsedText)，共 \(durationText)")
+        .accessibilityValue("\(elapsedText) / \(durationText)")
         .accessibilityAdjustableAction { direction in
             guard playback.duration > 0 else { return }
             let step = 5.0
@@ -397,6 +537,19 @@ struct PlayerNativeControls: View {
             }
         }
     }
+}
+
+/// 系统原生投屏按钮（`AVRoutePickerView`）：图标 22 白，命中区 44×44。
+struct AirPlayRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView(frame: .zero)
+        picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 /// A button that shrinks a little while it is held.

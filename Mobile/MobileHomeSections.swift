@@ -3,77 +3,14 @@ import Observation
 
 // MARK: - 首页字阶
 
-/// 首页用的苹果字阶（规格 §2）。
+/// 首页字阶直接用全局的 `Apple.Typeface`（批 B §1.2 的七级字阶，唯一真源）。
 ///
-/// 规格给的字号 / 字重：hero 24 bold、hero 副行 15、section 20 bold、卡片标题 17 medium、
+/// 规格给的字号 / 字重：hero 24 bold、section 20 bold、卡片标题 17 medium、
 /// 正文 15、卡片副行 13、角标 12。
-///
-/// 注：主题文件里的 `Apple.Type`（字阶 spec 枚举）被 Swift 的 metatype `Apple.Type` 遮蔽，
-/// 外部引用不到，所以这里自带一份首页用的字阶 + 缩放（封顶 `.xxLarge`）。
-/// 合并进主题时把 `Apple.Type` 改个不冲突的名字（如 `Apple.Style`）即可共用。
-enum MobileHomeType {
-    struct Spec {
-        let size: CGFloat
-        let weight: UIFont.Weight
-        let textStyle: UIFont.TextStyle
-    }
-
-    static let heroTitle = Spec(size: 24, weight: .bold, textStyle: .largeTitle)
-    static let heroSubtitle = Spec(size: 15, weight: .regular, textStyle: .body)
-    static let sectionTitle = Spec(size: 20, weight: .bold, textStyle: .title2)
-    static let cardTitle = Spec(size: 17, weight: .medium, textStyle: .body)
-    static let body = Spec(size: 15, weight: .regular, textStyle: .body)
-    static let caption = Spec(size: 13, weight: .regular, textStyle: .footnote)
-    static let meta = Spec(size: 12, weight: .regular, textStyle: .caption1)
-}
-
-/// 字阶落到 SwiftUI：跟随系统字号，封顶 `.xxLarge`。
-struct MobileHomeFontModifier: ViewModifier {
-    let spec: MobileHomeType.Spec
-    @Environment(\.sizeCategory) private var sizeCategory
-
-    func body(content: Content) -> some View {
-        content.font(font)
-    }
-
-    private var font: Font {
-        let base = UIFont.systemFont(ofSize: spec.size, weight: spec.weight)
-        let metrics = UIFontMetrics(forTextStyle: spec.textStyle)
-        let scaled = metrics.scaledFont(
-            for: base,
-            compatibleWith: UITraitCollection(preferredContentSizeCategory: sizeCategory.mobileHomeContentSizeCategory)
-        )
-        let cap = metrics.scaledFont(
-            for: base,
-            compatibleWith: UITraitCollection(preferredContentSizeCategory: .extraExtraLarge)
-        )
-        return Font(scaled.pointSize > cap.pointSize ? cap : scaled)
-    }
-}
-
-extension ContentSizeCategory {
-    var mobileHomeContentSizeCategory: UIContentSizeCategory {
-        switch self {
-        case .extraSmall: return .extraSmall
-        case .small: return .small
-        case .medium: return .medium
-        case .large: return .large
-        case .extraLarge: return .extraLarge
-        case .extraExtraExtraLarge: return .extraExtraExtraLarge
-        case .extraExtraLarge: return .extraExtraLarge
-        case .accessibilityMedium: return .accessibilityMedium
-        case .accessibilityLarge: return .accessibilityLarge
-        case .accessibilityExtraLarge: return .accessibilityExtraLarge
-        case .accessibilityExtraExtraLarge: return .accessibilityExtraExtraLarge
-        @unknown default: return .large
-        }
-    }
-}
-
 extension View {
-    /// 用首页字阶写字（规格 §2），跟随系统字号，封顶 `.xxLarge`。
-    func mobileHomeFont(_ spec: MobileHomeType.Spec) -> some View {
-        modifier(MobileHomeFontModifier(spec: spec))
+    /// 用全局字阶写字（`Apple.Typeface`），跟随系统字号，封顶 `.xxLarge`。
+    func mobileHomeFont(_ spec: Apple.TypeSpec) -> some View {
+        appleFont(spec)
     }
 }
 
@@ -325,7 +262,7 @@ struct MobileHomeSectionHeader: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Text(title)
-                    .mobileHomeFont(MobileHomeType.sectionTitle)
+                    .mobileHomeFont(Apple.Typeface.sectionTitle)
                     .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
@@ -373,19 +310,24 @@ struct MobileHomeRailCard: View {
                     .padding(.bottom, 8)
 
                 Text(entry.video.title)
-                    .mobileHomeFont(MobileHomeType.cardTitle)
+                    .mobileHomeFont(Apple.Typeface.cardTitle)
                     .foregroundStyle(Apple.label(scheme))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 4)
 
                 Text(entry.subtitle)
-                    .mobileHomeFont(MobileHomeType.caption)
+                    .mobileHomeFont(Apple.Typeface.caption)
                     .foregroundStyle(Apple.label2(scheme))
                     .monospacedDigit()
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.top, 4)
             }
+            // 卡内文字区左右内缩 16（文字宽 183），底部内缩 12。
+            .padding(.horizontal, Apple.Metric.cardPadH)
+            .padding(.bottom, Apple.Metric.cardPadBottom)
             .frame(width: Apple.Metric.railCardW, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -398,20 +340,15 @@ struct MobileHomeRailCard: View {
                 .frame(width: Apple.Metric.railCardW, height: 121)
                 .clipShape(RoundedRectangle(cornerRadius: Apple.Radius.thumb, style: .continuous))
 
-            if !entry.video.durationText.isEmpty {
-                Text(entry.video.durationText)
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .padding(4)
+            let duration = MobileFormat.durationText(entry.video.durationText)
+            if !duration.isEmpty {
+                AppleDurationBadge(text: duration)
             }
         }
         .overlay(alignment: .topLeading) {
             if let rank = entry.rank {
-                BiliRankBadge(rank: rank)
-                    .padding(6)
+                AppleRankBadge(rank: rank)
+                    .padding(8)
             }
         }
     }
@@ -503,16 +440,17 @@ struct MobileHomeLoginPromptCard: View {
     var body: some View {
         VStack(spacing: 8) {
             Text("登录后查看关注 UP 的更新")
-                .mobileHomeFont(MobileHomeType.body)
+                .mobileHomeFont(Apple.Typeface.body)
                 .foregroundStyle(Apple.label2(scheme))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
 
             Button(action: onLogin) {
                 Text("登录")
-                    .mobileHomeFont(MobileHomeType.caption)
+                    .mobileHomeFont(Apple.Typeface.body)
                     .foregroundStyle(.white)
-                    .frame(width: 52, height: 30)
+                    // 粉底白字胶囊：命中区 ≥44（宽度 44 + 高 32）。
+                    .frame(width: 44, height: 32)
                     .background(Apple.accent(scheme), in: Capsule())
                     .contentShape(Capsule())
             }

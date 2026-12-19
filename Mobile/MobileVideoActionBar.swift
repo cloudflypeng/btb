@@ -27,9 +27,10 @@ struct MobileVideoActionBar: View {
             downloadAction
             shareLink
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
+        // 等宽六格：353 ÷ 6 ≈ 58.8，页面左右边距 20。
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .padding(.top, Apple.Metric.Grid.xs)
+        .padding(.bottom, Apple.Metric.Grid.md)
         .sensoryFeedback(.success, trigger: tripleTick)
         // C4: quiet confirmation for the actions that change server state.
         .sensoryFeedback(.success, trigger: coined) { _, new in new > 0 }
@@ -50,6 +51,7 @@ struct MobileVideoActionBar: View {
         ActionCell(
             glyph: .symbol(liked ? "hand.thumbsup.fill" : "hand.thumbsup"),
             label: liked ? "已点赞" : "点赞",
+            caption: "点赞",
             isActive: liked,
             progress: isTriplePressing ? 1 : 0
         )
@@ -87,6 +89,7 @@ struct MobileVideoActionBar: View {
             ActionCell(
                 glyph: .coin,
                 label: "投币",
+                caption: "投币",
                 isActive: coined > 0
             )
         }
@@ -117,6 +120,7 @@ struct MobileVideoActionBar: View {
             ActionCell(
                 glyph: .symbol(favorited ? "star.fill" : "star"),
                 label: "收藏",
+                caption: "收藏",
                 isActive: favorited
             )
         }
@@ -134,6 +138,7 @@ struct MobileVideoActionBar: View {
             ActionCell(
                 glyph: .symbol(isSaved ? "clock.fill" : "clock"),
                 label: isSaved ? "已添加稍后看" : "稍后看",
+                caption: "稍后再看",
                 isActive: isSaved
             )
         }
@@ -151,6 +156,7 @@ struct MobileVideoActionBar: View {
                 ActionCell(
                     glyph: .symbol(downloadIcon(job)),
                     label: "缓存",
+                    caption: "缓存",
                     isActive: job.isCompleted
                 )
             }
@@ -166,7 +172,7 @@ struct MobileVideoActionBar: View {
                     }
                 }
             } label: {
-                ActionCell(glyph: .offline, label: "缓存")
+                ActionCell(glyph: .offline, label: "缓存", caption: "缓存")
             }
             .buttonStyle(BtbPressableStyle(scale: 0.94, haptic: true))
         }
@@ -201,12 +207,12 @@ struct MobileVideoActionBar: View {
     private var shareLink: some View {
         if let onShare {
             Button(action: onShare) {
-                ActionCell(glyph: .share, label: "分享")
+                ActionCell(glyph: .share, label: "分享", caption: "分享")
             }
             .buttonStyle(BtbPressableStyle(scale: 0.94, haptic: true))
         } else {
             ShareLink(item: video.pageURL) {
-                ActionCell(glyph: .share, label: "分享")
+                ActionCell(glyph: .share, label: "分享", caption: "分享")
             }
             .buttonStyle(BtbPressableStyle(scale: 0.94, haptic: true))
         }
@@ -222,8 +228,10 @@ private struct ActionCell: View {
     }
 
     let glyph: Glyph
-    /// Kept for VoiceOver; the row itself is icons only (spec §4 / §8).
+    /// VoiceOver 文案。
     let label: String
+    /// 图标下方的短文字（`meta` 12/16）：点赞 / 投币 / 收藏 / 稍后再看 / 缓存 / 分享。
+    var caption: String?
     var isActive = false
     /// 0...1 ring drawn around the icon while a long-press is building up.
     var progress: CGFloat = 0
@@ -231,21 +239,32 @@ private struct ActionCell: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        glyphView
-            .overlay {
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(Bili.pink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 40, height: 40)
-                    .opacity(progress > 0 ? 1 : 0)
-            }
-            .foregroundStyle(isActive ? Bili.pink : Bili.ink2(scheme))
-            .frame(maxWidth: .infinity)
-            .frame(height: 40)
-            .contentShape(Rectangle())
-            .accessibilityLabel(label)
-            .animation(BtbMotion.snappy, value: isActive)
+        VStack(spacing: Apple.Metric.Grid.xs) {
+            glyphView
+                .overlay {
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(Apple.accent(scheme), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 40, height: 40)
+                        .opacity(progress > 0 ? 1 : 0)
+                }
+                .foregroundStyle(isActive ? Apple.accent(scheme) : Apple.label2(scheme))
+                .frame(width: 22, height: 22)
+
+            // 文字 `meta` 12/16；图标与文字间距 4。
+            Text(caption ?? label)
+                .appleFont(Apple.Typeface.meta)
+                .foregroundStyle(isActive ? Apple.accent(scheme) : Apple.label2(scheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: Apple.Metric.hitArea)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .animation(BtbMotion.snappy, value: isActive)
     }
 
     @ViewBuilder
@@ -253,19 +272,19 @@ private struct ActionCell: View {
         switch glyph {
         case .symbol(let name):
             Image(systemName: name)
-                .font(.system(size: 26, weight: .regular))
+                .font(.system(size: 22, weight: .regular))
                 .symbolEffect(.bounce, value: isActive)
                 .contentTransition(.symbolEffect(.replace))
         case .coin:
             BiliCoinIcon()
-                .frame(width: 26, height: 26)
+                .frame(width: 22, height: 22)
         case .offline:
             // 文件夹本体墨迹约 0.86 × 边，29 边 → 25pt，与邻位图标等大。
             BiliOfflineIcon()
-                .frame(width: 29, height: 29)
+                .frame(width: 22, height: 22)
         case .share:
             BiliShareIcon()
-                .frame(width: 26, height: 26)
+                .frame(width: 22, height: 22)
         }
     }
 }

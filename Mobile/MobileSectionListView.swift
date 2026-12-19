@@ -20,8 +20,8 @@ struct MobileSectionListView: View {
                 content
             }
             .padding(.horizontal, Apple.Metric.pageMargin)
-            // 与首页一致：底部补一个安全区，避开悬浮胶囊。
-            .padding(.bottom, 34)
+            // 与首页一致：底部补足悬浮胶囊高 + 底距 + 安全区，最后一行不被胶囊压住。
+            .padding(.bottom, Apple.Metric.contentBottomInset)
         }
         .background(Apple.bg(scheme).ignoresSafeArea())
         .scrollIndicators(.hidden)
@@ -115,7 +115,7 @@ struct MobileSectionListView: View {
             case .idle:
                 if entries.isEmpty {
                     Text("暂无内容")
-                        .mobileHomeFont(MobileHomeType.caption)
+                        .mobileHomeFont(Apple.Typeface.caption)
                         .foregroundStyle(Apple.label3(scheme))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 28)
@@ -128,10 +128,15 @@ struct MobileSectionListView: View {
     }
 
     private func list(_ entries: [MobileHomeEntry]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        // 卡间距 12（批 B §2.2）。
+        LazyVStack(alignment: .leading, spacing: Apple.Metric.cardSpacing) {
             ForEach(entries) { entry in
-                MobileHomeLargeCard(entry: entry)
-                    .prefetchCovers(entries.map(\.video), after: entry.video, lookahead: 4)
+                AppleLargeVideoCard(
+                    video: entry.video,
+                    subtitle: entry.subtitle,
+                    rank: entry.rank
+                )
+                .prefetchCovers(entries.map(\.video), after: entry.video, lookahead: 4)
             }
         }
     }
@@ -163,78 +168,16 @@ struct MobileSectionListView: View {
 
 // MARK: - 分区页大卡
 
-/// 分区页的单列大卡（§9.3）：16:9 封面 + 标题 + 副行。
-struct MobileHomeLargeCard: View {
-    let entry: MobileHomeEntry
-
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        MobileVideoLink(video: entry.video) {
-            VStack(alignment: .leading, spacing: 0) {
-                cover
-                    .padding(.bottom, 8)
-
-                Text(entry.video.title)
-                    .mobileHomeFont(MobileHomeType.cardTitle)
-                    .foregroundStyle(Apple.label(scheme))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 4)
-
-                Text(entry.subtitle)
-                    .mobileHomeFont(MobileHomeType.caption)
-                    .foregroundStyle(Apple.label2(scheme))
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(MobileHomeHeroCard.accessibilityLabel(entry))
-    }
-
-    private var cover: some View {
-        ZStack(alignment: .bottomTrailing) {
-            RemoteImage(url: entry.video.coverURL)
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: Apple.Radius.thumb, style: .continuous))
-
-            if !entry.video.durationText.isEmpty {
-                Text(entry.video.durationText)
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .padding(4)
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if let rank = entry.rank {
-                BiliRankBadge(rank: rank)
-                    .padding(6)
-            }
-        }
-    }
-}
+/// 分区页的单列大卡（批 B §2.2）：16:9 封面 + 标题 + 副行。
+/// 实现复用 `AppleLargeVideoCard`（与搜索结果、排行榜分区页同一套卡片样式）。
+typealias MobileHomeLargeCard = AppleLargeVideoCard
 
 /// 分区页骨架。
 struct MobileHomeLargeCardSkeleton: View {
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Apple.Metric.cardSpacing) {
             ForEach(0..<3, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: Apple.Radius.thumb, style: .continuous)
-                        .fill(Bili.skeletonFill(scheme))
-                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    SkeletonBar(height: 14)
-                    SkeletonBar(width: 140, height: 11)
-                }
+                AppleLargeCardSkeleton()
             }
         }
         .accessibilityHidden(true)

@@ -115,26 +115,28 @@ enum Apple {
     enum Typeface {
         /// Hero 卡底部大标题。
         static let heroTitle = TypeSpec(size: 24, weight: .bold, textStyle: .largeTitle, lineHeight: 30)
-        /// Hero 卡副标题。
-        static let heroSubtitle = TypeSpec(size: 15, weight: .regular, textStyle: .body, lineHeight: 20)
         /// 分区标题。
         static let sectionTitle = TypeSpec(size: 20, weight: .bold, textStyle: .title2, lineHeight: 25)
-        /// 卡片标题（两行截断）。
+        /// 卡片标题（两行截断）、列表行标题、动态昵称。
         static let cardTitle = TypeSpec(size: 17, weight: .medium, textStyle: .body, lineHeight: 22)
-        /// 正文、列表行主文。
+        /// 正文、简介、评论正文、按钮文字。
         static let body = TypeSpec(size: 15, weight: .regular, textStyle: .body, lineHeight: 20)
-        /// 卡片副行、标签。
+        /// 副行（UP 名 · 播放量）、评论元信息。
         static let caption = TypeSpec(size: 13, weight: .regular, textStyle: .footnote, lineHeight: 18)
-        /// 时长角标、统计数字。
+        /// 时间、评论数、徽章数字、时长角标。
         static let meta = TypeSpec(size: 12, weight: .regular, textStyle: .caption1, lineHeight: 16)
         /// 底栏标签。
         static let tabLabel = TypeSpec(size: 11, weight: .medium, textStyle: .caption2, lineHeight: 13)
+
+        /// 全部七级（自检用：不允许出现第八级）。
+        static let all: [TypeSpec] = [
+            heroTitle, sectionTitle, cardTitle, body, caption, meta, tabLabel,
+        ]
     }
 
     /// 不随动态类型缩放的静态字阶（基准字号）。
     enum Font {
         static let heroTitle = SwiftUI.Font.app(Typeface.heroTitle)
-        static let heroSubtitle = SwiftUI.Font.app(Typeface.heroSubtitle)
         static let sectionTitle = SwiftUI.Font.app(Typeface.sectionTitle)
         static let cardTitle = SwiftUI.Font.app(Typeface.cardTitle)
         static let body = SwiftUI.Font.app(Typeface.body)
@@ -146,8 +148,35 @@ enum Apple {
     // MARK: - 间距与网格 §4、§8
 
     enum Metric {
-        /// 页面左右边距。
+        /// 页面左右边距（全 App 一致）。
         static let pageMargin: CGFloat = 20
+        /// 卡片内文字区左右内缩。
+        static let cardPadH: CGFloat = 16
+        /// 卡片内文字区上内缩。
+        static let cardPadTop: CGFloat = 8
+        /// 卡片内文字区下内缩。
+        static let cardPadBottom: CGFloat = 12
+        /// 同屏纵向间距只允许这几档。
+        enum Grid {
+            /// 4：元素内部微间距（图标与文字、标签与数字）。
+            static let xs: CGFloat = 4
+            /// 8：元素内部的行间距。
+            static let sm: CGFloat = 8
+            /// 12：卡片纵向间距。
+            static let md: CGFloat = 12
+            /// 20：分区标题行 → 第一张卡。
+            static let lg: CGFloat = 20
+            /// 28：分区间距。
+            static let xl: CGFloat = 28
+            /// 全部档位（自检用）。
+            static let all: [CGFloat] = [xs, sm, md, lg, xl]
+        }
+        /// 可点控件的最小命中区。
+        static let hitArea: CGFloat = 44
+        /// 卡片纵向间距（列表内）。
+        static let cardSpacing: CGFloat = 12
+        /// 分隔线与卡片左右边距一致（同为 20）。
+        static let separatorInset: CGFloat = 20
         /// Hero 卡宽（393 − 40）。
         static let heroWidth: CGFloat = 353
         static let heroTextPadH: CGFloat = 16
@@ -155,9 +184,9 @@ enum Apple {
         /// 分区标题行 → 第一张卡。
         static let sectionGap: CGFloat = 20
         static let sectionTitleH: CGFloat = 44
-        /// 横滑卡宽 / 间距。
+        /// 横滑卡宽 / 间距（批 B：14.5 → 12）。
         static let railCardW: CGFloat = 215
-        static let railGap: CGFloat = 14.5
+        static let railGap: CGFloat = 12
         /// 区块之间。
         static let blockGap: CGFloat = 28
 
@@ -167,8 +196,8 @@ enum Apple {
         static let tabBarSide: CGFloat = 20
         /// 胶囊底边距屏底 14（安全区自动垫在下面）。
         static let tabBarBottom: CGFloat = 14
-        /// 滚动内容底部内边距：胶囊高 + 底距 + 安全区。
-        static let contentBottomInset: CGFloat = 56 + 14 + 34
+        /// 滚动内容底部内边距：胶囊高 + 底距 12 + 安全区。
+        static let contentBottomInset: CGFloat = 56 + 12 + 34
         /// 选中项高亮块。
         static let selectionW: CGFloat = 58
         static let selectionH: CGFloat = 34

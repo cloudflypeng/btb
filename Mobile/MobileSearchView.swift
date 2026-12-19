@@ -83,37 +83,26 @@ struct MobileSearchView: View {
             title: "",
             onBack: { dismiss() },
             middle: AnyView(
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(Bili.ink3(scheme))
-                    TextField(
-                        "",
-                        text: $model.searchTerm,
-                        prompt: Text("搜索视频、番剧或up主")
-                            .foregroundStyle(Bili.ink3(scheme))
-                    )
-                    .font(.system(size: 15))
-                    .foregroundStyle(Bili.ink(scheme))
-                    .submitLabel(.search)
-                    .focused($isFocused)
-                    .onSubmit { submit() }
+                // 系统 `UISearchBar`：放大镜、聚焦态、清除按钮都是系统的（批 B §2.3）。
+                MobileEditableSearchBar(
+                    text: $model.searchTerm,
+                    placeholder: "搜索视频、番剧或up主"
+                ) {
+                    submit()
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(Bili.canvasAlt(scheme), in: Capsule())
+                .frame(height: 36)
             )
         ) {
             Button {
                 submit()
             } label: {
                 Text("搜索")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(canSubmit ? Bili.pink : Bili.ink3(scheme))
+                    .appleFont(Apple.Typeface.body)
+                    .foregroundStyle(canSubmit ? Apple.accent(scheme) : Apple.label3(scheme))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MobilePressStyle(scale: nil))
             .disabled(!canSubmit)
             .accessibilityLabel("搜索")
         }
@@ -134,16 +123,16 @@ struct MobileSearchView: View {
 
     private var landingContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: Apple.Metric.Grid.lg) {
                 hotSection
                 if model.hasAccount {
                     historySection
                 }
                 discoverSection
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 28)
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            .padding(.top, Apple.Metric.Grid.md)
+            .padding(.bottom, Apple.Metric.Grid.xl)
         }
         .scrollIndicators(.hidden)
     }
@@ -152,12 +141,12 @@ struct MobileSearchView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(LandingCopy.hotSearchGroupTitle)
-                    .biliFont(.section)
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.sectionTitle)
+                    .foregroundStyle(Apple.label(scheme))
                 Spacer()
                 Text(LandingCopy.hotSearchFullTitle)
-                    .biliFont(.caption)
-                    .foregroundStyle(Bili.ink3(scheme))
+                    .appleFont(Apple.Typeface.caption)
+                    .foregroundStyle(Apple.label3(scheme))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     .onTapGesture { model.showToast("完整榜单即将上线") }
@@ -183,9 +172,10 @@ struct MobileSearchView: View {
                                     .frame(width: 12, height: 12)
                             }
                             Text(item.title)
-                                .biliFont(.tag13)
-                                .foregroundStyle(Bili.ink2(scheme))
+                                .appleFont(Apple.Typeface.caption)
+                                .foregroundStyle(Apple.label2(scheme))
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 12)
@@ -193,7 +183,7 @@ struct MobileSearchView: View {
                         .background(Bili.canvasAlt(scheme), in: Capsule())
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MobilePressStyle(scale: nil))
                     .accessibilityLabel(item.title)
                 }
             }
@@ -204,8 +194,8 @@ struct MobileSearchView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(LandingCopy.searchHistoryGroupTitle)
-                    .biliFont(.section)
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.sectionTitle)
+                    .foregroundStyle(Apple.label(scheme))
                 Spacer()
                 Button {
                     showClearConfirm = true
@@ -239,20 +229,23 @@ struct MobileSearchView: View {
     private var discoverSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(LandingCopy.searchDiscoverGroupTitle)
-                .biliFont(.section)
-                .foregroundStyle(Bili.ink(scheme))
+                .appleFont(Apple.Typeface.sectionTitle)
+                .foregroundStyle(Apple.label(scheme))
 
             VStack(spacing: 8) {
                 ForEach(PlaceholderData.searchDiscoverItems) { item in
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title)
-                                .biliFont(.gridTitle)
-                                .foregroundStyle(Bili.ink(scheme))
-                            Text(item.subtitle)
-                                .biliFont(.meta)
-                                .foregroundStyle(Bili.ink3(scheme))
+                                .appleFont(Apple.Typeface.cardTitle)
+                                .foregroundStyle(Apple.label(scheme))
                                 .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text(item.subtitle)
+                                .appleFont(Apple.Typeface.caption)
+                                .foregroundStyle(Apple.label2(scheme))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right")
@@ -355,13 +348,12 @@ struct MobileSearchView: View {
 
     private var resultList: some View {
         ScrollView {
-            LazyVStack(spacing: 8) {
+            // 单列大卡（同分区页卡片样式），卡间距 12（批 B §2.3）。
+            LazyVStack(spacing: Apple.Metric.cardSpacing) {
                 switch segment {
                 case .all:
                     ForEach(model.searchAllVideos) { video in
-                        MobileVideoLink(video: video) {
-                            MobileVideoRow(video: video)
-                        }
+                        AppleLargeVideoCard(video: video, subtitle: videoSubtitle(video))
                     }
                     ForEach(model.searchMedia) { media in
                         MobileSearchMediaRow(media: media)
@@ -371,9 +363,7 @@ struct MobileSearchView: View {
                     }
                 case .video:
                     ForEach(model.searchResults) { video in
-                        MobileVideoLink(video: video) {
-                            MobileVideoRow(video: video)
-                        }
+                        AppleLargeVideoCard(video: video, subtitle: videoSubtitle(video))
                     }
                 case .media:
                     ForEach(model.searchMedia) { media in
@@ -385,29 +375,28 @@ struct MobileSearchView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 24)
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            .padding(.top, Apple.Metric.Grid.md)
+            .padding(.bottom, Apple.Metric.Grid.xl)
         }
         .scrollIndicators(.hidden)
     }
 
+    /// 副行「UP 名 · 播放量」。
+    private func videoSubtitle(_ video: VideoItem) -> String {
+        let owner = video.ownerName.isEmpty ? "未知 UP 主" : video.ownerName
+        let views = MobileFormat.count(video.viewCount)
+        return views.isEmpty ? owner : "\(owner) · \(views)"
+    }
+
     private var resultSkeleton: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Apple.Metric.cardSpacing) {
             ForEach(0..<4, id: \.self) { _ in
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Bili.skeletonFill(scheme))
-                        .frame(width: 132, height: 74)
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkeletonBar(height: 14)
-                        SkeletonBar(width: 120, height: 12)
-                    }
-                }
+                AppleLargeCardSkeleton()
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .padding(.top, Apple.Metric.Grid.md)
         .skeletonPulse()
     }
 
@@ -449,9 +438,10 @@ private struct SearchHistoryChips: View {
                             onTap(item)
                         } label: {
                             Text(item)
-                                .biliFont(.tag13)
-                                .foregroundStyle(Bili.ink3(scheme))
+                                .appleFont(Apple.Typeface.caption)
+                                .foregroundStyle(Apple.label3(scheme))
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                                 .padding(.horizontal, 12)
                                 .frame(height: 28)
                                 .background(Bili.canvasAlt(scheme), in: Capsule())
@@ -475,20 +465,22 @@ private struct MobileSearchMediaRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            MobileCoverImage(url: media.coverURL)
+            MobileCoverImage(url: media.coverURL, displaySize: CGSize(width: 72, height: 96))
                 .frame(width: 72, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 5) {
                 Text(media.title)
-                    .biliFont(.gridTitle)
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .truncationMode(.tail)
                 if !media.infoText.isEmpty {
                     Text(media.infoText)
-                        .biliFont(.meta)
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .appleFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label2(scheme))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             Spacer(minLength: 0)
@@ -507,14 +499,16 @@ private struct MobileSearchUserRow: View {
             AvatarView(url: user.avatarURL, size: 44)
             VStack(alignment: .leading, spacing: 3) {
                 Text(user.uname)
-                    .biliFont(.bodyMedium)
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if !user.statsText.isEmpty {
                     Text(user.statsText)
-                        .biliFont(.meta)
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .appleFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label2(scheme))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             Spacer(minLength: 0)

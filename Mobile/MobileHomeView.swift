@@ -87,37 +87,35 @@ struct MobileHomeView: View {
     // MARK: 滚动内容
 
     private var scroll: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Apple.Metric.blockGap) {
-                    Color.clear
-                        .frame(height: 0)
-                        .id("home.top")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Apple.Metric.blockGap) {
+                Color.clear
+                    .frame(height: 0)
+                    .id("home.top")
 
-                    // Hero = 今日热门第 1 名。榜单没拿到就整块不显示。
-                    if let hero = sections.ranking.first {
-                        MobileHomeHeroCard(entry: hero)
-                    }
-
-                    featuredSection
-                    latestSection
-                    rankingSection
-                    followSection
+                // Hero = 今日热门第 1 名。榜单没拿到就整块不显示。
+                if let hero = sections.ranking.first {
+                    MobileHomeHeroCard(entry: hero)
                 }
-                .padding(.horizontal, Apple.Metric.pageMargin)
-                // 底部留出悬浮胶囊的高度、它的下边距和系统安全区，
-                // 最后一行内容不会被胶囊压住。
-                .padding(.bottom, Apple.Metric.contentBottomInset)
+
+                featuredSection
+                latestSection
+                rankingSection
+                followSection
             }
-            .scrollIndicators(.hidden)
-            .refreshable {
-                await sections.refresh(model: model)
-            }
-            .tint(Apple.accent(scheme))
-            .onChange(of: router.retapToken) { _, _ in
-                proxy.scrollTo("home.top", anchor: .top)
-            }
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            // 底部留出悬浮胶囊的高度、它的下边距和系统安全区，
+            // 最后一行内容不会被胶囊压住。
+            .padding(.bottom, Apple.Metric.contentBottomInset)
         }
+        .scrollIndicators(.hidden)
+        // 下拉刷新：只在列表最顶端触发（系统行为）。
+        .refreshable {
+            await sections.refresh(model: model)
+            // 刷新完成：一次 success 触感（不叠加）。
+            MobileHaptics.refreshComplete()
+        }
+        .tint(Apple.accent(scheme))
     }
 
     // MARK: 分区
@@ -181,8 +179,11 @@ struct MobileHomeView: View {
             if model.hasAccount {
                 rail(sections.follow)
             } else {
-                MobileHomeLoginPromptCard {
-                    model.presentLogin()
+                // 未登录：登录引导卡是横滑卡列里的第一张卡（固定宽 215，不撑满整行）。
+                MobileHomeRail {
+                    MobileHomeLoginPromptCard {
+                        model.presentLogin()
+                    }
                 }
             }
         }
@@ -200,11 +201,12 @@ struct MobileHomeView: View {
     private func rail(_ entries: [MobileHomeEntry]) -> some View {
         if entries.isEmpty {
             Text("暂无内容")
-                .mobileHomeFont(MobileHomeType.caption)
+                .mobileHomeFont(Apple.Typeface.caption)
                 .foregroundStyle(Apple.label3(scheme))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 12)
         } else {
+            // 横滑卡列：批次 B 拥有卡列布局（宽度 / 间距 / 出血），这里只提供内容。
             MobileHomeRail {
                 ForEach(entries) { entry in
                     MobileHomeRailCard(entry: entry)
@@ -271,6 +273,51 @@ struct MobileSystemSearchBar: UIViewRepresentable {
 
         func searchBar(_ searchBar: UISearchBar, didChangeText text: String) {
             if !text.isEmpty { onTap() }
+        }
+    }
+}
+
+/// 可输入的系统搜索栏（`UISearchBar`）：放大镜、聚焦态、清除按钮都是系统的，
+/// 不自绘长得像的输入框（批 B §2.3 / §12 通则「原生控件优先」）。
+struct MobileEditableSearchBar: UIViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    /// 回车提交。
+    var onSubmit: () -> Void
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar(frame: .zero)
+        bar.searchBarStyle = .minimal
+        bar.placeholder = placeholder
+        bar.delegate = context.coordinator
+        bar.searchTextField.backgroundColor = .clear
+        bar.searchTextField.textColor = UIColor.label
+        bar.searchTextField.leftView?.tintColor = UIColor.secondaryLabel
+        bar.searchTextField.returnKeyType = .search
+        bar.autocapitalizationType = .none
+        bar.autocorrectionType = .no
+        return bar
+    }
+
+    func updateUIView(_ uiView: UISearchBar, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        let parent: MobileEditableSearchBar
+        init(_ parent: MobileEditableSearchBar) { self.parent = parent }
+
+        func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+            parent.text = searchText
+        }
+
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+            searchBar.resignFirstResponder()
+            parent.onSubmit()
         }
     }
 }

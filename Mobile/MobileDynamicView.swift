@@ -49,6 +49,8 @@ struct MobileDynamicView: View {
             machine: wait
         )
         .mobileOfflineBanner()
+        // 窗口层的系统双击识别器：单击 0 延迟已经生效，双击在这之上叠加反馈。
+        .background(MobileDoubleTapWindowBridge().frame(width: 0, height: 0))
     }
 
     // MARK: 分段条（高 40）
@@ -61,6 +63,8 @@ struct MobileDynamicView: View {
                 Button {
                     guard segment != tab else { return }
                     segment = tab
+                    // 切段：selection 触感（规格 §3：Tab / 列表选中类）。
+                    MobileHaptics.selection()
                 } label: {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -114,6 +118,8 @@ struct MobileDynamicView: View {
             .refreshable {
                 await model.loadBiliFrequentUPs(force: true)
                 await model.loadBiliDynamic(segment: segment, force: true)
+                // 刷新完成：一次 success 触感（不叠加）。
+                MobileHaptics.refreshComplete()
             }
             .tint(Bili.pink)
         }
@@ -188,9 +194,10 @@ struct MobileDynamicView: View {
         }
     }
 
+    /// 分组用卡间距 12 分隔，不用分割线（批 B §2.4）。
     private var cardGap: some View {
-        Bili.canvasAlt(scheme)
-            .frame(height: 10)
+        Apple.bg(scheme)
+            .frame(height: Apple.Metric.cardSpacing)
             .frame(maxWidth: .infinity)
     }
 
@@ -293,8 +300,13 @@ private struct BiliDynamicCard: View {
     let onRefresh: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(AppModel.self) private var model
     @State private var expanded = false
     @State private var bodyWidth: CGFloat = 361
+    /// 双击点赞的局部状态：只影响这一张卡，不让整列重算（规格 §5 第 5 条）。
+    @State private var liked = false
+    @State private var likeCount: Int?
+    @State private var heartTrigger = 0
 
     private var video: DynamicVideoAttachment? { card.attachment.video }
     private var pictures: [DynamicPicture] { card.attachment.pictures }
@@ -320,7 +332,8 @@ private struct BiliDynamicCard: View {
     }
 
     private var subtitle: String {
-        let time = BiliFormat.relativeTime(card.author.pubTs)
+        // 相对时间在数据层预先算好（缓存），滚动时不再跑 DateFormatter。
+        let time = MobileFormatCache.relativeTime(card.author.pubTs)
         let action = card.author.pubAction.trimmingCharacters(in: .whitespacesAndNewlines)
         if time.isEmpty { return action }
         if action.isEmpty { return time }
@@ -333,55 +346,92 @@ private struct BiliDynamicCard: View {
                 .padding(.top, 17)
             if !title.isEmpty {
                 Text(title)
-                    .biliFont(video != nil ? .videoCardTitle : .cardTitle)
-                    .foregroundStyle(Bili.ink(scheme))
-                    .lineSpacing(2.7)
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(2)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6.4)
+                    .padding(.horizontal, Apple.Metric.pageMargin)
+                    .padding(.top, Apple.Metric.Grid.sm)
+                    .contentShape(Rectangle())
+                    // 单击标题进详情（0 延迟）。
+                    .onTapGesture { onOpenCard() }
             }
             if !bodyText.isEmpty {
                 expandableBody
-                    .padding(.horizontal, 12)
-                    .padding(.top, title.isEmpty ? 8 : 26)
+                    .padding(.horizontal, Apple.Metric.pageMargin)
+                    .padding(.top, Apple.Metric.Grid.sm)
             }
             media
+                .overlay {
+                    // 双击点赞的心形（减弱动态效果时直接出现，不弹跳）。
+                    MobileLikeHeart(trigger: heartTrigger)
+                }
             actionRow
                 .padding(.top, 38)
                 .padding(.bottom, 5)
         }
         .background(Bili.canvas(scheme))
+        // 长按动态项：系统上下文菜单（不是自绘弹层）。
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = "https://www.bilibili.com/opus/\(card.id)"
+                model.showToast("链接已复制")
+            } label: {
+                Label("复制链接", systemImage: "link")
+            }
+            Button {
+                onRefresh()
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+            }
+            Button(role: .destructive) {
+                onHide()
+            } label: {
+                Label("不感兴趣", systemImage: "eye.slash")
+            }
+        }
     }
 
+    /// 带头像的头部：头像 40 圆、昵称 `cardTitle` 17/22、右上时间 `meta` 12/16
+    /// `label3`（与昵称基线对齐），批 B §2.4。
     private var header: some View {
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top, spacing: Apple.Metric.Grid.md) {
             Button {
                 onOpenUP(card.author)
             } label: {
                 MobileCoverImage(url: card.author.avatarURL, fill: Bili.skeletonFill(scheme))
-                    .frame(width: 38, height: 38)
+                    .frame(width: 40, height: 40)
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(card.author.name)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Apple.Metric.Grid.xs) {
                 Text(card.author.name)
-                    .biliFont(.cardName)
-                    .foregroundStyle(Bili.pink)
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .biliFont(.sub12)
-                        .foregroundStyle(Bili.ink3(scheme))
+                    .truncationMode(.tail)
+                if !actionText.isEmpty {
+                    Text(actionText)
+                        .appleFont(Apple.Typeface.meta)
+                        .foregroundStyle(Apple.label3(scheme))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
-            .padding(.leading, 14)
-            .padding(.top, 1)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: Apple.Metric.Grid.sm)
+
+            // 时间在右上角（`meta` 12/16）。
+            if !timeText.isEmpty {
+                Text(timeText)
+                    .appleFont(Apple.Typeface.meta)
+                    .foregroundStyle(Apple.label3(scheme))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
             Menu {
                 Button {
@@ -396,15 +446,24 @@ private struct BiliDynamicCard: View {
                 }
             } label: {
                 BiliVerticalDots()
-                    .foregroundStyle(Bili.ink2(scheme))
-                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Apple.label2(scheme))
+                    .frame(width: Apple.Metric.hitArea, height: Apple.Metric.hitArea)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("更多操作")
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 1)
-        .frame(height: 44, alignment: .top)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .frame(height: Apple.Metric.hitArea, alignment: .top)
+    }
+
+    /// 右上角时间（`meta` 12/16）。
+    private var timeText: String {
+        MobileFormatCache.relativeTime(card.author.pubTs)
+    }
+
+    /// 昵称下方一行（动作文案）。
+    private var actionText: String {
+        card.author.pubAction.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: 正文（折叠 2 行 + 内联「… 展开」/「收起」）
@@ -417,30 +476,40 @@ private struct BiliDynamicCard: View {
                 if expanded || !long {
                     Text(text)
                 } else {
-                    Text(collapsedPrefix(text, width: bodyWidth))
-                    + Text("… ")
-                    + Text("展开").foregroundColor(Bili.blue(scheme))
+                    // 系统尾部截断（4 行）+ 「展开」（`accent` 12/16）。
+                    Text(text)
+                    + Text(" 展开").foregroundColor(Apple.accent(scheme))
                 }
             }
-            .biliFont(.postBody)
-            .foregroundStyle(Bili.ink(scheme))
-            .lineLimit(expanded ? nil : 2)
-            .lineSpacing(3.1)
+            .appleFont(Apple.Typeface.body)
+            .foregroundStyle(Apple.label(scheme))
+            .lineLimit(expanded ? nil : 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bodyWidth = $0 }
             if expanded && long {
-                Text("收起")
-                    .biliFont(.postBody)
-                    .foregroundStyle(Bili.blue(scheme))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Button {
+                    withAnimation(MobileMotion.snappy) { expanded = false }
+                    // 折叠 / 展开：light 触感（规格 §3）。
+                    MobileHaptics.light()
+                } label: {
+                    Text("收起")
+                        .appleFont(Apple.Typeface.meta)
+                        .foregroundStyle(Apple.accent(scheme))
+                        .frame(minHeight: Apple.Metric.hitArea)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .contentShape(Rectangle())
         .onTapGesture {
             guard long else { return }
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(MobileMotion.snappy) {
                 expanded.toggle()
             }
+            // 折叠 / 展开：light 触感（规格 §3）。
+            MobileHaptics.light()
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(text)
@@ -449,11 +518,12 @@ private struct BiliDynamicCard: View {
     }
 
     private func bodyFont() -> UIFont {
-        UIFont.systemFont(ofSize: 16, weight: .regular)
+        UIFont.systemFont(ofSize: 15, weight: .regular)
     }
 
+    /// 4 行正文的高度（`body` 15/20）。
     private func bodyLineLimitHeight() -> CGFloat {
-        ceil(bodyFont().lineHeight * 2 + 3.1)
+        ceil(bodyFont().lineHeight * 4)
     }
 
     private func textHeight(_ string: String, width: CGFloat) -> CGFloat {
@@ -491,20 +561,38 @@ private struct BiliDynamicCard: View {
 
     // MARK: 封面 / 图片
 
+    /// 媒体区的点击仲裁：单击 0 延迟立即响应（进详情 / 打开视频），
+    /// 双击**叠加**点赞反馈（心形 + 计数 +1 + medium 触感），长按走系统上下文菜单。
+    private func arbitrationOverlay(onTap: @escaping () -> Void) -> some View {
+        MobileGestureArbitration(
+            onTap: onTap,
+            onDoubleTap: { performLike() },
+            doubleTapID: card.id
+        )
+    }
+
+    /// 双击点赞：图标变粉实心 + 计数 +1 + 心形 + medium 触感（三件事同时发生）。
+    private func performLike() {
+        guard !liked else { return }
+        liked = true
+        likeCount = (likeCount ?? card.likeCount) + 1
+        heartTrigger += 1
+        MobileHaptics.medium()
+    }
+
     @ViewBuilder
     private var media: some View {
         if let video {
-            Button {
-                onOpenVideo(video)
-            } label: {
-                videoCover(video)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(coverAccessibility(video))
-            .padding(.horizontal, 12)
-            .padding(.top, 11)
+            videoCover(video)
+                .overlay { arbitrationOverlay { onOpenVideo(video) } }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(coverAccessibility(video))
+                .accessibilityAddTraits(.isButton)
+                .padding(.horizontal, 12)
+                .padding(.top, 11)
         } else if !pictures.isEmpty {
             pictureContent
+                .overlay { arbitrationOverlay { onOpenCard() } }
                 .padding(.top, title.isEmpty ? 8 : 12)
         }
     }
@@ -567,13 +655,11 @@ private struct BiliDynamicCard: View {
             let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
             LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
                 ForEach(pictures.prefix(9)) { picture in
-                    GeometryReader { geo in
-                        MobileCoverImage(url: picture.url)
-                            .frame(width: geo.size.width, height: geo.size.width)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                    .aspectRatio(1, contentMode: .fit)
-                    .accessibilityLabel("动态图片")
+                    // 行内不用 GeometryReader：比例已知，用 aspectRatio 定方块。
+                    MobileCoverImage(url: picture.url)
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .accessibilityLabel("动态图片")
                 }
             }
             .padding(.horizontal, 16)
@@ -582,26 +668,44 @@ private struct BiliDynamicCard: View {
 
     // MARK: 行动行（转发 / 评论 / 赞）
 
+    /// 动作行：转发 / 评论 / 点赞，`body` 15/20 `label2`，图标 18，项间距 32（批 B §2.4）。
     private var actionRow: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 32) {
             actionItem(
                 symbol: "arrowshape.turn.up.right",
-                text: card.forwardCount > 0 ? BiliFormat.count(card.forwardCount) : "转发",
+                text: card.forwardCount > 0 ? MobileFormat.count(card.forwardCount) : "转发",
                 label: card.forwardCount > 0 ? "转发 \(card.forwardCount)" : "转发"
             )
             actionItem(
                 symbol: "bubble.left",
-                text: BiliFormat.count(card.commentCount),
+                text: MobileFormat.count(card.commentCount),
                 label: "评论 \(card.commentCount)"
             )
-            actionItem(
-                symbol: "hand.thumbsup",
-                text: BiliFormat.count(card.likeCount),
-                label: "赞 \(card.likeCount)"
-            )
+            likeActionItem
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 36)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .frame(height: Apple.Metric.hitArea)
+    }
+
+    /// 「赞」：图标变粉实心 + 计数 +1 + medium 触感 + 心形（规格 §6，三件事同时发生）。
+    private var likeActionItem: some View {
+        Button {
+            performLike()
+        } label: {
+            HStack(spacing: Apple.Metric.Grid.xs) {
+                Image(systemName: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .font(.system(size: 18, weight: .regular))
+                Text(MobileFormat.count(likeCount ?? card.likeCount))
+                    .appleFont(Apple.Typeface.body)
+                    .monospacedDigit()
+            }
+            .foregroundStyle(liked ? Apple.accent(scheme) : Apple.label2(scheme))
+            .frame(minHeight: Apple.Metric.hitArea)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MobilePressStyle(scale: nil, haptic: false))
+        .accessibilityLabel(liked ? "已赞" : "赞 \(card.likeCount)")
     }
 
     private func actionItem(symbol: String, text: String, label: String) -> some View {
@@ -612,18 +716,18 @@ private struct BiliDynamicCard: View {
                 onOpenCard()
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Apple.Metric.Grid.xs) {
                 Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.system(size: 18, weight: .regular))
                 Text(text)
-                    .biliFont(.actionNum, numeric: true)
+                    .appleFont(Apple.Typeface.body)
+                    .monospacedDigit()
             }
-            .foregroundStyle(Bili.ink2(scheme))
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .frame(height: 44)
+            .foregroundStyle(Apple.label2(scheme))
+            .frame(minHeight: Apple.Metric.hitArea)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MobilePressStyle(scale: nil))
         .accessibilityLabel(label)
     }
 }

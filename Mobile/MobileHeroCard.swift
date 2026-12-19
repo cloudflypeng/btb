@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Hero 卡（§6 / §9.2）：**今日热门第 1 名**。
+/// Hero 卡（批 B §2.1）：**今日热门第 1 名**。
 ///
-/// 结构：16:9 封面（右下角时长角标）→ 下面一条浅色文字带（24 bold 标题 + 「UP 名 · 播放量」副行）。
+/// 结构：16:9 封面（右下角时长角标，内缩 8）→ 下面一条文字带（左右 16、上下 12，
+/// 高 78 起）：标题 `heroTitle` 24/30 两行，副行 `caption` 13/18「UP 名 · 播放量」。
 /// 整卡可点 → 进播放页。榜单拿不到时这张卡整块不显示（不出现空卡 / 骨架 / 「暂无」）。
 struct MobileHomeHeroCard: View {
     let entry: MobileHomeEntry
@@ -35,14 +36,9 @@ struct MobileHomeHeroCard: View {
                 .frame(maxWidth: .infinity)
                 .clipped()
 
-            if !entry.video.durationText.isEmpty {
-                Text(entry.video.durationText)
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .padding(4)
+            let duration = MobileFormat.durationText(entry.video.durationText)
+            if !duration.isEmpty {
+                AppleDurationBadge(text: duration)
             }
         }
     }
@@ -52,22 +48,25 @@ struct MobileHomeHeroCard: View {
     private var infoBand: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.video.title)
-                .mobileHomeFont(MobileHomeType.heroTitle)
+                .appleFont(Apple.Typeface.heroTitle)
                 .foregroundStyle(Apple.label(scheme))
-                .lineLimit(1)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
                 .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text(entry.subtitle)
-                .mobileHomeFont(MobileHomeType.heroSubtitle)
+                .appleFont(Apple.Typeface.caption)
                 .foregroundStyle(Apple.label2(scheme))
                 .monospacedDigit()
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Apple.Metric.heroTextPadH)
-        .padding(.top, Apple.Metric.heroTextPadV)
-        .padding(.bottom, 14)
-        .frame(height: 78, alignment: .topLeading)
+        .padding(.horizontal, Apple.Metric.cardPadH)
+        .padding(.top, Apple.Metric.cardPadTop)
+        .padding(.bottom, Apple.Metric.cardPadBottom)
+        .frame(minHeight: 78, alignment: .topLeading)
         .background(Apple.card(scheme))
         .overlay(alignment: .top) {
             Rectangle()
@@ -78,7 +77,8 @@ struct MobileHomeHeroCard: View {
 
     static func accessibilityLabel(_ entry: MobileHomeEntry) -> String {
         var parts = [entry.video.title, entry.subtitle]
-        if !entry.video.durationText.isEmpty { parts.append("时长 \(entry.video.durationText)") }
+        let duration = MobileFormat.durationText(entry.video.durationText)
+        if !duration.isEmpty { parts.append("时长 \(duration)") }
         return parts.joined(separator: "，")
     }
 }

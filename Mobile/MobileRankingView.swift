@@ -36,13 +36,15 @@ struct MobileRankingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
             categoryRow
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Bili.canvas(scheme).ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .background(Apple.bg(scheme).ignoresSafeArea())
+        // 原生导航栏 + 系统大标题模式（34 Bold，滚动收成 inline），不自绘标题与返回按钮。
+        .toolbar(.visible, for: .navigationBar)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
         .hidesMobileTabBar()
         .task(id: partition?.rid ?? 0) {
             startLoad()
@@ -55,12 +57,6 @@ struct MobileRankingView: View {
         .navigationDestination(isPresented: $showMore) {
             MobileWeeklyView()
         }
-    }
-
-    // MARK: 页头
-
-    private var header: some View {
-        MobileLandingHeader(title: title, onBack: { dismiss() })
     }
 
     // MARK: 顶部分类行（左对齐）
@@ -143,18 +139,17 @@ struct MobileRankingView: View {
         }
     }
 
+    /// 单列纵向大卡（批 B §2.2）：封面 353×16:9、左上序号徽章、右下时长角标，
+    /// 标题 `cardTitle` 17/22 两行、副行 `caption` 13/18；卡间距 12。
     private var list: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: Apple.Metric.cardSpacing) {
                 ForEach(Array(videos.prefix(visibleCount).enumerated()), id: \.element.id) { index, video in
-                    if index < 3 {
-                        topRow(rank: index + 1, video: video)
-                    } else {
-                        normalRow(video: video)
-                    }
-                    Bili.line(scheme)
-                        .frame(height: 0.5)
-                        .padding(.leading, 16)
+                    AppleLargeVideoCard(
+                        video: video,
+                        subtitle: subtitle(for: video),
+                        rank: index + 1
+                    )
                 }
 
                 if visibleCount < videos.count {
@@ -164,135 +159,46 @@ struct MobileRankingView: View {
                         }
                     } label: {
                         Text(LandingCopy.rankingMoreTitle)
-                            .biliFont(.caption)
-                            .foregroundStyle(Bili.ink3(scheme))
+                            .appleFont(Apple.Typeface.caption)
+                            .foregroundStyle(Apple.label3(scheme))
                             .frame(maxWidth: .infinity)
-                            .frame(height: 44)
+                            .frame(height: Apple.Metric.hitArea)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MobilePressStyle(scale: nil))
                     .accessibilityLabel(LandingCopy.rankingMoreTitle)
                 }
             }
-            .padding(.bottom, 24)
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            .padding(.top, Apple.Metric.Grid.md)
+            .padding(.bottom, Apple.Metric.Grid.xl)
         }
         .scrollIndicators(.hidden)
         .refreshable {
             startLoad()
+            // 刷新完成：一次 success 触感（不叠加）。
+            MobileHaptics.refreshComplete()
         }
     }
 
-    // MARK: 行样式
-
-    /// 前三名：徽章 + 160×90 封面。
-    private func topRow(rank: Int, video: VideoItem) -> some View {
-        MobileVideoLink(video: video) {
-            HStack(alignment: .center, spacing: 8) {
-                rankBadge(rank)
-                MobileCoverImage(url: video.coverURL)
-                    .frame(width: 160, height: 90)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(video.title)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Bili.ink(scheme))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: 8) {
-                        Text(video.ownerName)
-                            .lineLimit(1)
-                        Text(video.viewText)
-                    }
-                    .biliFont(.meta, numeric: true)
-                    .foregroundStyle(Bili.ink3(scheme))
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-        }
-    }
-
-    /// 4 名以后：104×59 封面 + 标题 + 「UP 名 · 播放量」。
-    private func normalRow(video: VideoItem) -> some View {
-        MobileVideoLink(video: video) {
-            HStack(alignment: .top, spacing: 10) {
-                MobileCoverImage(url: video.coverURL)
-                    .frame(width: 104, height: 59)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(video.title)
-                        .biliFont(.gridTitle)
-                        .foregroundStyle(Bili.ink(scheme))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("\(video.ownerName) · \(video.viewText)")
-                        .biliFont(.meta, numeric: true)
-                        .foregroundStyle(Bili.ink3(scheme))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-    }
-
-    private func rankBadge(_ rank: Int) -> some View {
-        Text("\(rank)")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 20, height: 20)
-            .background(
-                rank == 1 ? Bili.pink : (rank == 2 ? Color(hex: 0xFF7F24) : Color(hex: 0x3EA6FF)),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
+    /// 副行「UP 名 · 播放量」。
+    private func subtitle(for video: VideoItem) -> String {
+        let owner = video.ownerName.isEmpty ? "未知 UP 主" : video.ownerName
+        let views = MobileFormat.count(video.viewCount)
+        return views.isEmpty ? owner : "\(owner) · \(views)"
     }
 
     private var skeleton: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: Apple.Metric.cardSpacing) {
                 ForEach(0..<3, id: \.self) { _ in
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Bili.skeletonFill(scheme))
-                            .frame(width: 20, height: 20)
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Bili.skeletonFill(scheme))
-                            .frame(width: 160, height: 90)
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkeletonBar(height: 16)
-                            SkeletonBar(width: 90, height: 12)
-                        }
-                    }
-                }
-                ForEach(0..<5, id: \.self) { _ in
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Bili.skeletonFill(scheme))
-                            .frame(width: 104, height: 59)
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkeletonBar(height: 14)
-                            SkeletonBar(width: 120, height: 12)
-                        }
-                    }
+                    AppleLargeCardSkeleton()
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            .padding(.top, Apple.Metric.Grid.md)
         }
         .scrollIndicators(.hidden)
-        .skeletonPulse()
     }
 
     // MARK: 加载

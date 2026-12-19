@@ -20,6 +20,8 @@ struct MobileMessageView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var filter: Filter?
     @State private var readIDs = Set<String>()
+    /// 左滑删除：本地隐藏（列表数据来自服务端，删除只是不再显示）。
+    @State private var deletedIDs = Set<String>()
     @State private var systemDetail: BiliMessageItem?
     @State private var showNewFollowers = false
     @State private var selectedSeason: MobileAnimeRoute?
@@ -63,8 +65,8 @@ struct MobileMessageView: View {
     private var header: some View {
         ZStack {
             Text(filter?.title ?? "消息")
-                .biliFont(.titleBar)
-                .foregroundStyle(Bili.ink(scheme))
+                .appleFont(Apple.Typeface.sectionTitle)
+                .foregroundStyle(Apple.label(scheme))
                 .accessibilityAddTraits(.isHeader)
 
             HStack {
@@ -74,8 +76,8 @@ struct MobileMessageView: View {
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(Bili.ink2(scheme))
-                            .frame(width: 44, height: 44)
+                            .foregroundStyle(Apple.label2(scheme))
+                            .frame(width: Apple.Metric.hitArea, height: Apple.Metric.hitArea)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -113,8 +115,8 @@ struct MobileMessageView: View {
             }
         } label: {
             BiliVerticalDots()
-                .foregroundStyle(Bili.ink2(scheme))
-                .frame(width: 44, height: 44)
+                .foregroundStyle(Apple.label2(scheme))
+                .frame(width: Apple.Metric.hitArea, height: Apple.Metric.hitArea)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("更多操作")
@@ -194,12 +196,15 @@ struct MobileMessageView: View {
         }
         LazyVStack(spacing: 0) {
             ForEach(rows) { item in
-                BiliMessageRow(
-                    item: item,
-                    isUnread: isUnread(item),
-                    showsDivider: item.id != rows.last?.id
-                ) {
-                    open(item)
+                // 左滑露出「删除」，右滑无操作（规格 §1.5）。
+                MobileSwipeDeleteRow(onDelete: { delete(item) }) {
+                    BiliMessageRow(
+                        item: item,
+                        isUnread: isUnread(item),
+                        showsDivider: item.id != rows.last?.id
+                    ) {
+                        open(item)
+                    }
                 }
             }
         }
@@ -213,14 +218,24 @@ struct MobileMessageView: View {
     }
 
     private var visibleRows: [BiliMessageItem] {
+        let rows: [BiliMessageItem]
         switch filter {
         case .none:
-            return state.items
+            rows = state.items
         case .repliesAt:
-            return state.items.filter { $0.kind == .reply || $0.kind == .at }
+            rows = state.items.filter { $0.kind == .reply || $0.kind == .at }
         case .likes:
-            return state.items.filter { $0.kind == .like }
+            rows = state.items.filter { $0.kind == .like }
         }
+        guard !deletedIDs.isEmpty else { return rows }
+        return rows.filter { !deletedIDs.contains($0.id) }
+    }
+
+    /// 左滑删除：立即从列表移除 + 文字提示 + light 触感（不靠触感单独传信息）。
+    private func delete(_ item: BiliMessageItem) {
+        deletedIDs.insert(item.id)
+        model.showToast("已删除")
+        MobileHaptics.light()
     }
 
     private func isUnread(_ item: BiliMessageItem) -> Bool {
@@ -236,6 +251,8 @@ struct MobileMessageView: View {
         .scrollIndicators(.hidden)
         .refreshable {
             await model.loadBiliMessages(force: true)
+            // 刷新完成：一次 success 触感（不叠加）。
+            MobileHaptics.refreshComplete()
         }
         .tint(Bili.pink)
     }
@@ -296,8 +313,8 @@ struct MobileMessageView: View {
                             .foregroundStyle(tint)
                     }
                 Text(title)
-                    .biliFont(.tag12)
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.meta)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -363,46 +380,66 @@ private struct BiliMessageRow: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.mobileSwipeRow) private var swipeRow
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 0) {
+        Button {
+            // 行已滑开时，第一次点击只收起（不误进会话）。
+            if swipeRow.isOpen {
+                swipeRow.close()
+            } else {
+                action()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: Apple.Metric.Grid.md) {
+                // 未读项左侧 8 圆点（`accent`）。
+                if isUnread {
+                    Circle()
+                        .fill(Apple.accent(scheme))
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                }
+
                 avatar
-                    .padding(.leading, 14)
+
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: Apple.Metric.Grid.sm) {
                         Text(item.name)
-                            .biliFont(.rowName(isUnread))
-                            .foregroundStyle(isUnread ? Bili.pink : Bili.ink(scheme))
+                            .appleFont(Apple.Typeface.cardTitle)
+                            .foregroundStyle(Apple.label(scheme))
                             .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(BiliFormat.relativeTime(item.time))
-                            .biliFont(.sub12)
-                            .foregroundStyle(Bili.ink3(scheme))
+                            .truncationMode(.tail)
+                        Spacer(minLength: Apple.Metric.Grid.xs)
+                        Text(MobileFormatCache.relativeTime(item.time))
+                            .appleFont(Apple.Typeface.meta)
+                            .foregroundStyle(Apple.label3(scheme))
                             .lineLimit(1)
+                            .fixedSize()
                     }
-                    .frame(height: 20)
+                    .frame(height: 22)
                     Text(item.summary)
-                        .biliFont(.summary13)
-                        .foregroundStyle(Bili.ink2(scheme))
+                        .appleFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label2(scheme))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                         .frame(height: 18, alignment: .leading)
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 66)
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            .frame(minHeight: 64)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
                 if showsDivider {
+                    // 分隔线与卡片左右边距一致（同为 20）。
                     Rectangle()
-                        .fill(Bili.line(scheme))
+                        .fill(Apple.sep(scheme))
                         .frame(height: 0.5)
-                        .padding(.leading, 66)
+                        .padding(.horizontal, Apple.Metric.separatorInset)
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MobilePressStyle(scale: nil))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(.isButton)
@@ -412,7 +449,7 @@ private struct BiliMessageRow: View {
     private var avatar: some View {
         if item.kind == .system {
             Circle()
-                .fill(Bili.pink)
+                .fill(Apple.accent(scheme))
                 .frame(width: 40, height: 40)
                 .overlay {
                     Image(systemName: "bubble.left.and.bubble.right.fill")
@@ -421,7 +458,7 @@ private struct BiliMessageRow: View {
                 }
                 .accessibilityHidden(true)
         } else {
-            MobileCoverImage(url: item.avatarURL, fill: Bili.skeletonFill(scheme))
+            MobileCoverImage(url: item.avatarURL, fill: Bili.skeletonFill(scheme), displaySize: CGSize(width: 40, height: 40))
                 .frame(width: 40, height: 40)
                 .clipShape(Circle())
                 .accessibilityHidden(true)
@@ -549,8 +586,8 @@ private struct BiliSystemMessagePage: View {
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(Bili.ink2(scheme))
-                            .frame(width: 44, height: 44)
+                            .foregroundStyle(Apple.label2(scheme))
+                            .frame(width: Apple.Metric.hitArea, height: Apple.Metric.hitArea)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -604,8 +641,8 @@ private struct BiliNewFollowersPage: View {
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(Bili.ink2(scheme))
-                            .frame(width: 44, height: 44)
+                            .foregroundStyle(Apple.label2(scheme))
+                            .frame(width: Apple.Metric.hitArea, height: Apple.Metric.hitArea)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

@@ -39,6 +39,8 @@ struct MobileProfileView: View {
         .background(Bili.canvas(scheme).ignoresSafeArea())
         .refreshable {
             await model.refreshProfile()
+            // 刷新完成：一次 success 触感（不叠加）。
+            MobileHaptics.refreshComplete()
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $route) { destination in
@@ -59,51 +61,54 @@ struct MobileProfileView: View {
 
     // MARK: 资料行（上 14 下 16 左右 16）
 
+    /// 头部：头像 64 圆 + 昵称 `heroTitle` 24/30 + 简介 `caption` 13/18 两行（批 B §2.5）。
     private var profileRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Apple.Metric.Grid.md) {
             avatar
-                .frame(width: 60, height: 60)
+                .frame(width: 64, height: 64)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Apple.Metric.Grid.xs) {
                 if signedIn {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Apple.Metric.Grid.xs) {
                         Text(model.profile?.name ?? model.activeAccount?.displayName ?? "个人主页")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Bili.ink(scheme))
+                            .appleFont(Apple.Typeface.heroTitle)
+                            .foregroundStyle(Apple.label(scheme))
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(Bili.ink3(scheme))
+                            .foregroundStyle(Apple.label3(scheme))
                             .accessibilityHidden(true)
                     }
                     Text(verbatim: "UID \(model.profile?.mid ?? model.activeAccount?.mid ?? 0)")
-                        .biliFont(.caption)
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .appleFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label3(scheme))
                 } else {
                     Text("登录后查看个人主页")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Bili.ink(scheme))
+                        .appleFont(Apple.Typeface.heroTitle)
+                        .foregroundStyle(Apple.label(scheme))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     Text("同步你的投稿、收藏、关注与观看记录")
-                        .biliFont(.caption)
-                        .foregroundStyle(Bili.ink2(scheme))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .appleFont(Apple.Typeface.caption)
+                        .foregroundStyle(Apple.label2(scheme))
+                        .lineLimit(2)
+                        .truncationMode(.tail)
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: Apple.Metric.Grid.xs)
 
             if !signedIn {
                 Button {
                     model.presentLogin()
                 } label: {
                     Text("登录")
-                        .font(.system(size: 13, weight: .semibold))
+                        .appleFont(Apple.Typeface.body)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
-                        .frame(height: 30)
-                        .background(Bili.pink, in: Capsule())
+                        .frame(height: 32)
+                        .background(Apple.accent(scheme), in: Capsule())
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -111,16 +116,16 @@ struct MobileProfileView: View {
                 .accessibilityLabel("登录")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 16)
+        .padding(.horizontal, Apple.Metric.pageMargin)
+        .padding(.top, Apple.Metric.Grid.md)
+        .padding(.bottom, Apple.Metric.Grid.lg)
     }
 
     @ViewBuilder
     private var avatar: some View {
         if signedIn {
             if let url = model.profile?.avatarURL ?? model.activeAccount?.avatarURL {
-                AvatarView(url: url, size: 60)
+                AvatarView(url: url, size: 64)
             } else {
                 placeholderAvatar
             }
@@ -131,8 +136,8 @@ struct MobileProfileView: View {
 
     private var placeholderAvatar: some View {
         Circle()
-            .fill(Bili.canvasAlt(scheme))
-            .frame(width: 60, height: 60)
+            .fill(Apple.cardInset(scheme))
+            .frame(width: 64, height: 64)
             .overlay {
                 BiliTvFace()
                     .frame(width: 34, height: 34)
@@ -159,38 +164,40 @@ struct MobileProfileView: View {
                     MobileFollowersView()
                 }
             }
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-            .padding(.horizontal, 16)
+            .padding(.top, Apple.Metric.Grid.sm)
+            .padding(.bottom, Apple.Metric.Grid.md)
+            .padding(.horizontal, Apple.Metric.pageMargin)
         } else if model.isProfileLoading {
             statsSkeleton
-                .padding(.top, 16)
-                .padding(.bottom, 12)
-                .padding(.horizontal, 16)
+                .padding(.top, Apple.Metric.Grid.sm)
+                .padding(.bottom, Apple.Metric.Grid.md)
+                .padding(.horizontal, Apple.Metric.pageMargin)
         } else {
             Text("数据加载失败，下拉重试")
-                .font(.system(size: 13))
-                .foregroundStyle(Bili.ink3(scheme))
+                .appleFont(Apple.Typeface.caption)
+                .foregroundStyle(Apple.label3(scheme))
                 .frame(maxWidth: .infinity)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+                .padding(.top, Apple.Metric.Grid.sm)
+                .padding(.bottom, Apple.Metric.Grid.md)
         }
     }
 
+    /// 数字 `cardTitle` 17/22 Medium + 标签 `meta` 12/16 `label3`，项间距 28（批 B §2.5）。
     private func statColumn<D: View>(value: Int, label: String, @ViewBuilder destination: () -> D) -> some View {
         NavigationLink {
             destination()
         } label: {
-            VStack(spacing: 2) {
+            VStack(spacing: Apple.Metric.Grid.xs) {
                 Text(MobileFormat.count(value))
-                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.cardTitle)
+                    .monospacedDigit()
+                    .foregroundStyle(Apple.label(scheme))
                 Text(label)
-                    .biliFont(.caption)
-                    .foregroundStyle(Bili.ink3(scheme))
+                    .appleFont(Apple.Typeface.meta)
+                    .foregroundStyle(Apple.label3(scheme))
             }
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 44)
+            .frame(minHeight: Apple.Metric.hitArea)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -252,15 +259,15 @@ struct MobileProfileView: View {
                     .foregroundStyle(Bili.blue(scheme))
                     .frame(width: 26, height: 26)
                 Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink(scheme))
+                    .appleFont(Apple.Typeface.caption)
+                    .foregroundStyle(Apple.label(scheme))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 82)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MobilePressStyle(scale: nil))
         .accessibilityLabel(title)
     }
 
@@ -281,36 +288,43 @@ struct MobileProfileView: View {
 
     // MARK: 我的服务
 
+    /// 分组用系统 grouped 列表样式（圆角 10、行高 44+、行内无分隔线）。
     private var servicesSection: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // 分组标题用 `cardTitle`（同屏字阶 ≤4 级：heroTitle / cardTitle / body / caption / meta）。
             Text("我的服务")
-                .biliFont(.section)
-                .foregroundStyle(Bili.ink(scheme))
-                .padding(.top, 16)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
+                .appleFont(Apple.Typeface.cardTitle)
+                .foregroundStyle(Apple.label(scheme))
+                .padding(.top, Apple.Metric.Grid.lg)
+                .padding(.horizontal, Apple.Metric.pageMargin)
+                .padding(.bottom, Apple.Metric.Grid.sm)
 
             NavigationLink {
                 MobileSettingsView()
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: Apple.Metric.Grid.md) {
                     BiliHexGearIcon()
-                        .foregroundStyle(Bili.pink)
+                        .foregroundStyle(Apple.accent(scheme))
                         .frame(width: 22, height: 22)
                     Text("设置")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Bili.ink(scheme))
+                        .appleFont(Apple.Typeface.body)
+                        .foregroundStyle(Apple.label(scheme))
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .foregroundStyle(Apple.label3(scheme))
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Apple.Metric.cardPadH)
                 .frame(height: 52)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("设置")
+            .padding(.horizontal, Apple.Metric.pageMargin)
+            .background(
+                Apple.card(scheme),
+                in: RoundedRectangle(cornerRadius: Apple.Radius.group, style: .continuous)
+            )
         }
     }
 
@@ -321,15 +335,16 @@ struct MobileProfileView: View {
             showLogoutConfirm = true
         } label: {
             Text("退出登录")
-                .font(.system(size: 15))
-                .foregroundStyle(Bili.pink)
+                .appleFont(Apple.Typeface.body)
+                .foregroundStyle(Apple.accent(scheme))
                 .frame(maxWidth: .infinity)
-                .frame(height: 44)
+                .frame(height: Apple.Metric.hitArea)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.top, 28)
-        .padding(.bottom, 16)
+        .padding(.top, Apple.Metric.Grid.xl)
+        .padding(.bottom, Apple.Metric.Grid.lg)
+        .padding(.horizontal, Apple.Metric.pageMargin)
         .accessibilityLabel("退出登录")
     }
 }

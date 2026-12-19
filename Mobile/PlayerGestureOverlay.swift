@@ -45,6 +45,9 @@ struct PlayerGestureOverlay: View {
     @State private var boostStartTime: Double = 0
     @State private var restoreRate: Double = 1
     @State private var boostTask: Task<Void, Never>?
+    /// 捏合缩放提示胶囊：「适应屏幕」/「填充屏幕」，1.2 秒后淡出（规格 §2.2）。
+    @State private var zoomLabel: String?
+    @State private var zoomTask: Task<Void, Never>?
 
     private enum DragMode: Equatable {
         case none, seek, brightness, volume, dismiss, edgeDismiss
@@ -54,6 +57,12 @@ struct PlayerGestureOverlay: View {
         let icon: String
         let text: String
         var detail: String? = nil
+        /// 亮度 / 音量：64 圆 HUD（太阳 / 扬声器图标 + 圆内竖向进度条）。
+        var level: Double? = nil
+        /// 音量图标分三档（规格 §2.2）。
+        var isVolume = false
+        /// 贴左边（亮度）还是右边（音量）。
+        var onLeadingSide = false
     }
 
     var body: some View {
@@ -75,6 +84,18 @@ struct PlayerGestureOverlay: View {
         .overlay {
             if let hud {
                 hudView(hud)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if let zoomLabel {
+                Text(zoomLabel)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .background(Color.black.opacity(0.75), in: Capsule())
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
@@ -152,11 +173,22 @@ struct PlayerGestureOverlay: View {
                 case .brightness:
                     let level = min(max(startValue + Double(value.translation.height) / -300, 0.02), 1)
                     UIScreen.main.brightness = CGFloat(level)
-                    hud = HUD(icon: "sun.max.fill", text: "\(Int(level * 100))%")
+                    hud = HUD(
+                        icon: "sun.max.fill",
+                        text: "\(Int(level * 100))%",
+                        level: level,
+                        onLeadingSide: true
+                    )
                 case .volume:
                     let level = min(max(startValue + Double(value.translation.height) / -300, 0), 1)
                     SystemVolume.shared.set(Float(level))
-                    hud = HUD(icon: level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", text: "\(Int(level * 100))%")
+                    hud = HUD(
+                        icon: Self.volumeIcon(level),
+                        text: "\(Int(level * 100))%",
+                        level: level,
+                        isVolume: true,
+                        onLeadingSide: false
+                    )
                 case .dismiss:
                     // Rubber-bands above the top, never drags up past it.
                     let pull = max(value.translation.height, 0)
@@ -256,29 +288,83 @@ struct PlayerGestureOverlay: View {
                 let shouldFill = value.magnification > 1.05 ? true
                     : (value.magnification < 0.95 ? false : !isFill)
                 withAnimation(reduceMotion ? nil : BtbMotion.snappy) { isFill = shouldFill }
+                showZoomLabel(shouldFill ? "填充屏幕" : "适应屏幕")
             }
+    }
+
+    /// 缩放提示胶囊：1.2 秒后淡出。
+    private func showZoomLabel(_ text: String) {
+        zoomTask?.cancel()
+        withAnimation(.easeOut(duration: 0.15)) { zoomLabel = text }
+        zoomTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.25)) { zoomLabel = nil }
+        }
+    }
+
+    /// 音量分三档换图标（规格 §2.2）。
+    private static func volumeIcon(_ level: Double) -> String {
+        if level <= 0.001 { return "speaker.slash.fill" }
+        if level < 0.34 { return "speaker.wave.1.fill" }
+        if level < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
     }
 
     // MARK: - HUD
 
+    @ViewBuilder
     private func hudView(_ hud: HUD) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: hud.icon)
-                .font(.system(size: 22, weight: .semibold))
-            HStack(spacing: 4) {
-                Text(hud.text)
-                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                if let detail = hud.detail {
-                    Text("/ \(detail)")
-                        .font(.system(size: 13, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.6))
+        if let level = hud.level {
+            levelHUD(hud, level: level)
+        } else {
+            VStack(spacing: 6) {
+                Image(systemName: hud.icon)
+                    .font(.system(size: 22, weight: .semibold))
+                HStack(spacing: 4) {
+                    Text(hud.text)
+                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                    if let detail = hud.detail {
+                        Text("/ \(detail)")
+                            .font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
                 }
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 亮度 / 音量 HUD：64 圆 + 白 12% 底 + 28 图标 + 圆内竖向进度条（规格 §2.2）。
+    private func levelHUD(_ hud: HUD, level: Double) -> some View {
+        ZStack {
+            Circle()
+                .fill(.white.opacity(0.12))
+                .frame(width: 64, height: 64)
+
+            Image(systemName: hud.icon)
+                .font(.system(size: 28, weight: .regular))
+                .foregroundStyle(.white)
+
+            // 圆内竖向进度条：白、高 2、底部对齐。
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Rectangle()
+                        .fill(.white)
+                        .frame(width: 2, height: max(geo.size.height * CGFloat(level), 2))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .frame(width: 64, height: 64)
+            .padding(.bottom, 10)
+        }
+        .frame(width: 64, height: 64)
+        .frame(maxWidth: .infinity, alignment: hud.onLeadingSide ? .leading : .trailing)
+        .padding(.horizontal, 32)
     }
 
     private func scheduleHUDHide() {

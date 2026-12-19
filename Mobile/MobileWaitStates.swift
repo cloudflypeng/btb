@@ -130,10 +130,21 @@ private struct MobileWaitMachineModifier: ViewModifier {
     let failed: Bool
     let machine: MobileWaitMachine
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func body(content: Content) -> some View {
-        content.task(id: MobileWaitKey(pending: pending, failed: failed)) {
-            await machine.update(pending: pending, failed: failed)
-        }
+        content
+            .task(id: MobileWaitKey(pending: pending, failed: failed)) {
+                await machine.update(pending: pending, failed: failed)
+            }
+            // 骨架 → 内容交叉淡化入（180ms）；减弱动态效果时直接替换（无淡入）。
+            .animation(reduceMotion ? nil : MobileMotion.skeletonFade, value: machine.phase)
+            .onChange(of: machine.phase) { _, phase in
+                // 失败：error 触感（屏幕上同时有文字与图标，不靠触感单独传信息）。
+                if phase == .failed {
+                    MobileHaptics.error()
+                }
+            }
     }
 }
 
@@ -166,6 +177,7 @@ struct MobileFailureState: View {
         .frame(maxWidth: .infinity)
         .frame(height: 96)
         .multilineTextAlignment(.center)
+        .transition(.opacity)
     }
 }
 
@@ -190,10 +202,11 @@ struct MobileFailureBanner: View {
         .padding(.trailing, 4)
         .frame(height: 36)
         .background(Bili.canvasAlt(scheme))
+        .transition(.opacity)
     }
 }
 
-/// 「重试」文字按钮（pink）：点一下后禁用 1s，防连点。
+/// 「重试」文字按钮（pink）：点一下后**立即变成加载中并禁用**，防连点叠请求。
 struct MobileRetryTextButton: View {
     var style: BiliTextStyle = .caption
     var minHeight: CGFloat = 32
@@ -203,16 +216,24 @@ struct MobileRetryTextButton: View {
 
     var body: some View {
         Button(action: tap) {
-            Text(MobileWaitCopy.errorAction)
-                .biliFont(style)
-                .foregroundStyle(Bili.pink)
-                .padding(.horizontal, 8)
-                .frame(minHeight: minHeight)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                if locked {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Text(MobileWaitCopy.errorAction)
+                        .biliFont(style)
+                }
+            }
+            .foregroundStyle(Bili.pink)
+            .padding(.horizontal, 8)
+            .frame(minHeight: minHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(locked)
         .accessibilityLabel(MobileWaitCopy.errorAction)
+        .animation(MobileMotion.fade, value: locked)
     }
 
     private func tap() {
@@ -274,6 +295,9 @@ struct MobileVideoFailureState: View {
 struct MobileCoverImage: View {
     let url: URL?
     var fill: Color? = nil
+    /// 已知的显示尺寸（点）。给了它就不测量宽度：行内不用 `GeometryReader`，
+    /// 封面直接按「显示尺寸 × scale」降采样（规格 §5 第 3 条）。
+    var displaySize: CGSize? = nil
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
@@ -299,13 +323,20 @@ struct MobileCoverImage: View {
             .clipped()
             .animation(.easeOut(duration: 0.2), value: image != nil)
             .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: MobileCoverWidthKey.self, value: proxy.size.width)
+                if displaySize == nil {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: MobileCoverWidthKey.self, value: proxy.size.width)
+                    }
                 }
             }
             .onPreferenceChange(MobileCoverWidthKey.self) { width in
-                guard width > 0 else { return }
+                guard displaySize == nil, width > 0 else { return }
                 let px = BtbImageCache.bucket(Int((width * displayScale).rounded(.up)))
+                if px != pixels { pixels = px }
+            }
+            .onChange(of: displaySize) { _, size in
+                guard let size else { return }
+                let px = BtbImageCache.bucket(Int((size.width * displayScale).rounded(.up)))
                 if px != pixels { pixels = px }
             }
             .task(id: LoadKey(url: url, pixels: pixels)) { await load() }
@@ -387,6 +418,7 @@ struct MobileOfflineBanner: View {
             .frame(height: 24)
             .background(Bili.canvasAlt(scheme))
             .accessibilityLabel(MobileWaitCopy.offlineTitle)
+            .transition(.opacity)
     }
 }
 
@@ -401,6 +433,8 @@ struct MobileOfflineBannerModifier: ViewModifier {
             }
             content
         }
+        // 离线顶条：进入 200ms easeOut、消失 200ms easeIn；减弱动态效果时直接出现。
+        .animation(MobileMotion.reduceMotion ? nil : MobileMotion.bannerIn, value: MobileNetworkMonitor.shared.isOffline)
     }
 }
 
