@@ -1,52 +1,47 @@
 import SwiftUI
 
-/// 首页（规格 §3）：顶栏（头像 34 + 搜索圆条）→ 分类条「推荐 / 热门」→ 滚动内容
-/// （通栏大卡 1 个 → 双列网格；热门为列表流）。
+/// 首页（设计规格 §9.2，批 A 首页新结构）：
+///
+/// 顶栏（头像 + 搜索条）→ hero 卡（今日热门第 1 名，拿不到整块不显示）→
+/// 四个分区（精选视频 / 最新视频 / 热门排行榜 / 关注更新），
+/// 每个分区一行「标题 + chevron」+ 一条横向卡列。
+///
+/// 顶部原来的「推荐 / 热门」两个 tab 已去掉：热门的内容变成「热门排行榜」分区。
 struct MobileHomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @Environment(MobileRouter.self) private var router
 
     @State private var showSearch = false
-    /// 等待状态机：0–400ms 不显示 → 400ms–超时 骨架 → >超时 切失败态（设计规格 §2）。
-    @State private var wait = MobileWaitMachine()
-    @State private var scrollToTopToken = 0
-
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8),
-    ]
-    /// 首页分类条只有「推荐 / 热门」；排行榜与分区在「发现」里（§5）。
-    private let tabs: [HomeTab] = [.recommend, .hot]
-
-    private var currentTab: HomeTab {
-        model.homeTab == .hot ? .hot : .recommend
-    }
-
-    private var firstLoad: Bool {
-        model.isLoading && model.videos.isEmpty
-    }
+    /// 各分区自己的数据与三段式等待状态机（失败只影响那一个分区）。
+    @State private var sections = MobileHomeSectionsModel()
+    /// 「精选视频」直接读推荐流，等待状态跟着 `model.isLoading / errorMessage`。
+    @State private var featuredWait = MobileWaitMachine()
+    /// 分区页跳转。
+    @State private var route: MobileHomeSectionRoute?
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            tabStrip
-            feed
+            scroll
         }
-        .background(Bili.canvas(scheme).ignoresSafeArea())
+        .background(Apple.bg(scheme).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showSearch) {
             MobileSearchView()
         }
-        .mobileWait(
-            pending: firstLoad,
-            failed: model.errorMessage != nil,
-            machine: wait
-        )
+        .navigationDestination(item: $route) { route in
+            MobileSectionListView(section: route.section, initialEntries: route.entries)
+        }
         .mobileOfflineBanner()
+        .task(id: model.coreState) {
+            // 核心就绪才拉分区（内核没起来时请求必然失败）。
+            guard model.coreState == .ready else { return }
+            await sections.loadAll(model: model)
+        }
     }
 
-    // MARK: 顶栏（§3，高 46）
+    // MARK: 顶栏（头像 34 + 搜索条）
 
     private var topBar: some View {
         HStack(spacing: 10) {
@@ -64,12 +59,12 @@ struct MobileHomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(model.activeAccount != nil ? "我的主页" : "登录")
 
-            BiliSearchPill(text: "搜索视频、番剧或up主") {
+            MobileHomeSearchBar(text: "搜索视频、番剧或up主") {
                 showSearch = true
             }
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 12)
+        .padding(.leading, Apple.Metric.pageMargin)
+        .padding(.trailing, Apple.Metric.pageMargin)
         .frame(height: 46)
     }
 
@@ -79,252 +74,184 @@ struct MobileHomeView: View {
             BtbAvatar(url: url, size: 34)
         } else {
             Circle()
-                .fill(Bili.canvasAlt(scheme))
+                .fill(Apple.cardInset(scheme))
                 .frame(width: 34, height: 34)
                 .overlay {
                     Image(systemName: "person")
                         .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(Bili.ink3(scheme))
+                        .foregroundStyle(Apple.label3(scheme))
                 }
-        }
-    }
-
-    // MARK: 分类条（§3，高 40；选中 pink + 20×3 下划线距底 4）
-
-    private var tabStrip: some View {
-        HStack(spacing: 36) {
-            ForEach(tabs) { tab in
-                let selected = currentTab == tab
-                Button {
-                    select(tab)
-                } label: {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        Text(tab.title)
-                            .biliFont(.tab(selected))
-                            .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
-                        Spacer().frame(height: 4)
-                        Capsule()
-                            .fill(Bili.pink)
-                            .frame(width: 20, height: 3)
-                            .opacity(selected ? 1 : 0)
-                        Spacer().frame(height: 4)
-                    }
-                    .frame(height: 40)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 40)
-    }
-
-    private func select(_ tab: HomeTab) {
-        if model.homeTab == tab {
-            scrollToTopToken += 1
-        } else {
-            Task { await model.selectHomeTab(tab) }
         }
     }
 
     // MARK: 滚动内容
 
-    private var feed: some View {
+    private var scroll: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: Apple.Metric.blockGap) {
                     Color.clear
                         .frame(height: 0)
                         .id("home.top")
-                    content
+
+                    // Hero = 今日热门第 1 名。榜单没拿到就整块不显示。
+                    if let hero = sections.ranking.first {
+                        MobileHomeHeroCard(entry: hero)
+                    }
+
+                    featuredSection
+                    latestSection
+                    rankingSection
+                    followSection
                 }
+                .padding(.horizontal, Apple.Metric.pageMargin)
+                // 底部再留一个安全区：悬浮胶囊浮在安全区上方 14pt，
+                // 根视图只预留了「胶囊高 + 14」，这里补上安全区那一段。
+                .padding(.bottom, 34)
             }
             .scrollIndicators(.hidden)
             .refreshable {
-                await model.refreshHome()
+                await sections.refresh(model: model)
             }
-            .tint(Bili.pink)
-            .id(model.homeTab)
-            .onChange(of: scrollToTopToken) { _, _ in
-                proxy.scrollTo("home.top", anchor: .top)
-            }
+            .tint(Apple.accent(scheme))
             .onChange(of: router.retapToken) { _, _ in
                 proxy.scrollTo("home.top", anchor: .top)
             }
         }
     }
 
+    // MARK: 分区
+
+    /// 精选视频：推荐流前 8 条。
+    private var featuredSection: some View {
+        MobileHomeSectionBlock(
+            section: .featured,
+            hasContent: !featuredEntries.isEmpty,
+            pending: model.isLoading,
+            failed: model.errorMessage != nil,
+            machine: featuredWait,
+            onRetry: { Task { await model.loadHome() } },
+            onOpen: { open(.featured, entries: featuredEntries) }
+        ) {
+            rail(featuredEntries)
+        }
+    }
+
+    /// 最新视频：推荐流的最新一档。
+    private var latestSection: some View {
+        MobileHomeSectionBlock(
+            section: .latest,
+            hasContent: !sections.latest.isEmpty,
+            pending: sections.latestPending,
+            failed: sections.latestFailed,
+            machine: sections.latestWait,
+            onRetry: { Task { await sections.loadLatest(model: model) } },
+            onOpen: { open(.latest, entries: sections.latest) }
+        ) {
+            rail(sections.latest)
+        }
+    }
+
+    /// 热门排行榜：榜单前 10（卡上带名次徽章，复用 `BiliRankBadge`）。
+    private var rankingSection: some View {
+        MobileHomeSectionBlock(
+            section: .ranking,
+            hasContent: !sections.ranking.isEmpty,
+            pending: sections.rankingPending,
+            failed: sections.rankingFailed,
+            machine: sections.rankingWait,
+            onRetry: { Task { await sections.loadRanking(model: model) } },
+            onOpen: { open(.ranking, entries: sections.ranking) }
+        ) {
+            rail(sections.ranking)
+        }
+    }
+
+    /// 关注更新：未登录是登录引导卡，登录后是关注 UP 的更新。
+    private var followSection: some View {
+        MobileHomeSectionBlock(
+            section: .follow,
+            hasContent: true,
+            pending: model.hasAccount ? sections.followPending : false,
+            failed: model.hasAccount ? sections.followFailed : false,
+            machine: sections.followWait,
+            onRetry: { Task { await sections.loadFollow(model: model) } },
+            onOpen: { open(.follow, entries: sections.follow) }
+        ) {
+            if model.hasAccount {
+                rail(sections.follow)
+            } else {
+                MobileHomeLoginPromptCard {
+                    model.presentLogin()
+                }
+            }
+        }
+    }
+
+    // MARK: 数据
+
+    /// 精选视频 = 推荐流前 8 条。
+    private var featuredEntries: [MobileHomeEntry] {
+        Array(model.videos.prefix(8)).map { MobileHomeEntry(video: $0) }
+    }
+
+    /// 一条横向卡列；没有内容时给一行轻提示（不显示骨架、不显示空列表）。
     @ViewBuilder
-    private var content: some View {
-        if currentTab == .hot {
-            hotContent
+    private func rail(_ entries: [MobileHomeEntry]) -> some View {
+        if entries.isEmpty {
+            Text("暂无内容")
+                .mobileHomeFont(MobileHomeType.caption)
+                .foregroundStyle(Apple.label3(scheme))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
         } else {
-            recommendContent
-        }
-    }
-
-    /// 推荐流（设计规格 §3）：骨架 / 失败态 / 空态 / 内容都走同一套等待状态机。
-    @ViewBuilder
-    private var recommendContent: some View {
-        switch wait.phase {
-        case .failed:
-            if model.videos.isEmpty {
-                MobileFailureState { retryHome() }
-                    .padding(.top, 120)
-            } else {
-                // 已经有旧数据：失败提示只是一条轻提示，不清空列表。
-                VStack(spacing: 0) {
-                    MobileFailureBanner { retryHome() }
-                    recommendFeed
+            MobileHomeRail {
+                ForEach(entries) { entry in
+                    MobileHomeRailCard(entry: entry)
+                        .prefetchCovers(entries.map(\.video), after: entry.video, lookahead: 4)
                 }
             }
-        case .skeleton:
-            BiliHomeSkeleton()
-                .transition(.opacity)
-        case .waiting:
-            Color.clear.frame(height: 480)
-        case .idle:
-            if model.videos.isEmpty {
-                emptyState
-            } else {
-                recommendFeed
-            }
         }
     }
 
-    /// 「重试」：立刻回到骨架态；按钮本身禁用 1s 防连点。
-    private func retryHome() {
-        wait.retry()
-        Task { await model.loadHome() }
+    private func open(_ section: MobileHomeSection, entries: [MobileHomeEntry]) {
+        route = MobileHomeSectionRoute(section: section, entries: entries)
     }
-
-    // MARK: 热门 tab（批次四 §2）
-
-    /// 热门榜：骨架 10 条 / 空态 / 错误态 / 榜单列表。
-    @ViewBuilder
-    private var hotContent: some View {
-        switch wait.phase {
-        case .failed:
-            if model.videos.isEmpty {
-                MobileFailureState { retryHome() }
-                    .padding(.top, 120)
-            } else {
-                VStack(spacing: 0) {
-                    MobileFailureBanner { retryHome() }
-                    hotList
-                }
-            }
-        case .skeleton:
-            MobileHotTabSkeleton()
-                .transition(.opacity)
-        case .waiting:
-            Color.clear.frame(height: 480)
-        case .idle:
-            if model.videos.isEmpty {
-                MobileHotTabStateView(
-                    icon: "flame",
-                    iconSize: 32,
-                    title: MobileHotTabCopy.emptyTitle,
-                    actionTitle: MobileHotTabCopy.emptyAction
-                ) {
-                    retryHome()
-                }
-            } else {
-                hotList
-            }
-        }
-    }
-
-    private var recommendFeed: some View {
-        let videos = model.videos
-        return VStack(spacing: 0) {
-            if let hero = videos.first {
-                BiliHeroCard(video: hero)
-            }
-
-            LazyVGrid(columns: gridColumns, spacing: 10) {
-                ForEach(Array(videos.dropFirst())) { video in
-                    BiliGridCard(video: video)
-                        .prefetchCovers(videos, after: video, lookahead: 4)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-
-            InfiniteScrollFooter(
-                isLoading: model.isLoading || model.homePager.isLoadingMore,
-                hasMore: model.homePager.hasMore,
-                failed: model.homePager.failed
-            ) {
-                Task { await model.loadHomeMore() }
-            }
-        }
-    }
-
-    /// 榜单式列表：前三名带序号徽章（粉/橙/蓝），四名以后普通行。
-    private var hotList: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(model.videos.enumerated()), id: \.element.id) { index, video in
-                Group {
-                    if index < 3 {
-                        MobileHotTabRow.top(rank: index + 1, video: video)
-                    } else {
-                        MobileHotTabRow.normal(video: video)
-                    }
-                }
-                .prefetchCovers(model.videos, after: video, lookahead: 4)
-
-                Bili.line(scheme)
-                    .frame(height: 0.5)
-                    .padding(.leading, 16)
-            }
-
-            InfiniteScrollFooter(
-                isLoading: model.isLoading || model.homePager.isLoadingMore,
-                hasMore: model.homePager.hasMore,
-                failed: model.homePager.failed
-            ) {
-                Task { await model.loadHomeMore() }
-            }
-        }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            BiliTvFace()
-                .frame(width: 48, height: 48)
-                .foregroundStyle(Bili.ink3(scheme))
-            Text("还没有推荐内容")
-                .biliFont(.body)
-                .foregroundStyle(Bili.ink2(scheme))
-            Button {
-                Task { await model.loadHome() }
-            } label: {
-                Text("刷新")
-                    .biliFont(.pill)
-                    .foregroundStyle(Bili.ink(scheme))
-                    .padding(.horizontal, 16)
-                    .frame(height: 32)
-                    .overlay {
-                        Capsule().strokeBorder(Bili.fieldBorder(scheme), lineWidth: 1)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 160)
-    }
-
-    // MARK: 供 Dynamic / 其他页复用的旧卡片
 }
 
-/// 搜索圆条（§3 / §5）：高 34、圆角 17、白底 + 1pt fieldBorder，放大镜 16 + 占位 14 ink3。
+// MARK: - 搜索条（首页专用样式：高 36、`cardInset` 底、圆角 10）
+
+/// 顶部搜索条：放大镜左内 10 + 占位文案，整条可点。
+struct MobileHomeSearchBar: View {
+    let text: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(Apple.label3(scheme))
+                Text(text)
+                    .mobileHomeFont(MobileHomeType.body)
+                    .foregroundStyle(Apple.label3(scheme))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 10)
+            .frame(height: 36)
+            .background(Apple.cardInset(scheme), in: RoundedRectangle(cornerRadius: Apple.Radius.searchBar, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Apple.Radius.searchBar, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索")
+    }
+}
+
+// MARK: - 搜索圆条（§3 / §5）：高 34、圆角 17、白底 + 1pt fieldBorder，放大镜 16 + 占位 14 ink3。
 struct BiliSearchPill: View {
     let text: String
     let action: () -> Void

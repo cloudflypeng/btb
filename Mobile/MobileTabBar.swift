@@ -17,22 +17,38 @@ extension MobileTab: CaseIterable, Identifiable {
         }
     }
 
-    /// 底栏图标：B 站现版语言（规格 §1.5）。「我的」是小电视，自绘 `BiliTvFace`。
+    /// 底栏图标：SF Symbols 风格（苹果风，规格 §8）。
+    /// 选中态用 `.fill` 变体，未选中用线性变体。
     var symbol: String? {
         switch self {
         case .home: "house"
-        case .dynamic: "fanblades"
+        case .dynamic: "paperplane"
         case .discover: "square.grid.2x2"
         case .messages: "ellipsis.bubble"
-        case .profile: nil
+        case .profile: "person"
+        }
+    }
+
+    /// 选中态的实心图标名。
+    var filledSymbol: String? {
+        switch self {
+        case .home: "house.fill"
+        case .dynamic: "paperplane.fill"
+        case .discover: "square.grid.2x2.fill"
+        case .messages: "ellipsis.bubble.fill"
+        case .profile: "person.fill"
         }
     }
 }
 
-/// 底部 5 格栏（规格 §2）：首页 / 动态 / 发现 / 消息 / 我的。
+/// 悬浮玻璃 Tab 条（苹果外观 + B 站功能，规格 §8 / §9.2）。
 ///
-/// 系统 tab bar 只能整步显示或隐藏，跟顶栏滑走对不上，所以底栏自己画：
-/// 白底（深色 canvas）、上沿 0.5pt 线、内容高 50 + 底部安全区；未选 ink2，选中只换 pink。
+/// 形态：浮在内容之上的胶囊，左右各留 20，底边距屏底 14（安全区自动垫在下面）。
+/// 材质：浅色 `.regularMaterial` + 白 55% 覆色；深色 `.regularMaterial` + 黑 40% 覆色。
+/// 选中态：图标 + 标签都变 B 站粉，图标后面垫一块 58×34、圆角 10 的高亮块
+/// （浅色白 45%，深色白 12%）。
+///
+/// 五个功能仍是 B 站的：首页 / 动态 / 发现 / 消息 / 我的，只换外观与位置。
 struct MobileTabBar: View {
     let selection: MobileTab
     var badge: Int = 0
@@ -41,7 +57,10 @@ struct MobileTabBar: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    static let barHeight: CGFloat = 50
+    /// 胶囊本体高（规格 §8：56）。
+    static let barHeight: CGFloat = Apple.Metric.tabBarH
+    /// 胶囊底到安全区顶的距离（规格 §8：14）。
+    static let bottomMargin: CGFloat = Apple.Metric.tabBarBottom
 
     var body: some View {
         HStack(spacing: 0) {
@@ -57,14 +76,23 @@ struct MobileTabBar: View {
             }
         }
         .frame(height: Self.barHeight)
-        .background(alignment: .top) {
-            Bili.canvas(scheme)
-                .overlay(alignment: .top) {
-                    Bili.line(scheme).frame(height: 0.5)
+        .background {
+            Capsule()
+                .fill(.regularMaterial)
+                .overlay {
+                    Capsule().fill(Apple.glass(scheme))
                 }
-                .ignoresSafeArea(edges: .bottom)
         }
-        .offset(y: hidden ? Self.barHeight + 60 : 0)
+        .clipShape(Capsule())
+        .shadow(
+            color: Apple.Shadow.glass.color,
+            radius: Apple.Shadow.glass.radius,
+            y: Apple.Shadow.glass.y
+        )
+        .padding(.horizontal, Apple.Metric.tabBarSide)
+        // 14 在安全区之上；安全区的高度由系统垫在胶囊下面。
+        .safeAreaPadding(.bottom, Self.bottomMargin)
+        .offset(y: hidden ? Self.barHeight + Self.bottomMargin + 24 : 0)
         .opacity(hidden ? 0 : 1)
         // Short and damped: the bar should look carried away by the scroll,
         // not animated on its own schedule.
@@ -76,37 +104,43 @@ struct MobileTabBar: View {
     private func item(_ tab: MobileTab) -> some View {
         let selected = tab == selection
         return VStack(spacing: 3) {
-            icon(tab)
-                .frame(width: 25, height: 25)
-                .overlay(alignment: .topTrailing) {
-                    if tab == .messages, badge > 0 {
-                        Text(badge > 99 ? "99+" : "\(badge)")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .frame(minWidth: 14, minHeight: 14)
-                            .background(Bili.pink, in: Capsule())
-                            .offset(x: 8, y: -3)
-                    }
+            ZStack {
+                if selected {
+                    // 选中项高亮块：58×34、圆角 10（规格 §8）。
+                    RoundedRectangle(cornerRadius: Apple.Radius.selection, style: .continuous)
+                        .fill(Apple.selectionFill(scheme))
+                        .frame(width: Apple.Metric.selectionW, height: Apple.Metric.selectionH)
                 }
+                icon(tab, selected: selected)
+                    .frame(width: Apple.Metric.tabIcon, height: Apple.Metric.tabIcon)
+                    .overlay(alignment: .topTrailing) {
+                        if tab == .messages, badge > 0 {
+                            Text(badge > 99 ? "99+" : "\(badge)")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3)
+                                .frame(minWidth: 14, minHeight: 14)
+                                .background(Apple.accent(scheme), in: Capsule())
+                                .offset(x: 8, y: -3)
+                        }
+                    }
+            }
             Text(tab.title)
-                .biliFont(.tabLabel(selected))
+                .appleFont(Apple.Typeface.tabLabel)
                 .lineLimit(1)
         }
-        .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+        .foregroundStyle(selected ? Apple.accent(scheme) : Apple.label3(scheme))
         .frame(maxWidth: .infinity)
         .frame(height: Self.barHeight)
         .contentShape(Rectangle())
     }
 
     @ViewBuilder
-    private func icon(_ tab: MobileTab) -> some View {
-        if let symbol = tab.symbol {
-            Image(systemName: symbol)
-                .font(.system(size: 23, weight: .regular))
-        } else {
-            BiliTvFace()
-                .padding(1.5)
+    private func icon(_ tab: MobileTab, selected: Bool) -> some View {
+        let name = selected ? (tab.filledSymbol ?? tab.symbol) : tab.symbol
+        if let name {
+            Image(systemName: name)
+                .font(.system(size: 21, weight: .regular))
         }
     }
 }

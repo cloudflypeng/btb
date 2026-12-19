@@ -76,9 +76,11 @@ struct MobileRootView: View {
                 .tag(MobileTab.profile)
             }
             // Room for the bar, reserved whether or not it is showing, so the
-            // feed never re-lays out when it leaves.
+            // feed never re-lays out when it leaves. The floating glass
+            // capsule floats 14 above the safe area, so the content keeps
+            // 胶囊高 + 14 的底部留白（安全区由系统自己留）。
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: MobileTabBar.barHeight)
+                Color.clear.frame(height: Apple.Metric.tabBarH + Apple.Metric.tabBarBottom)
             }
 
             MobileTabBar(
@@ -114,7 +116,7 @@ struct MobileRootView: View {
                     .padding(.horizontal, 16)
                     .frame(height: 38)
                     .background(.black.opacity(0.82), in: Capsule())
-                    .padding(.bottom, 76)
+                    .padding(.bottom, Apple.Metric.contentBottomInset + 8)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
