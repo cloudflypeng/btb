@@ -37,7 +37,6 @@ final class MobilePlaybackController: NSObject {
 
     var playbackRate: Double {
         didSet {
-            UserDefaults.standard.set(playbackRate, forKey: "player.defaultRate")
             applyRate()
         }
     }
@@ -109,6 +108,8 @@ final class MobilePlaybackController: NSObject {
 
     override init() {
         let defaults = UserDefaults.standard
+        // 只有设置页里显式选过的「默认倍速」才会在下次启动保留；
+        // 播放时临时改的倍速（例如在分享弹层里点 1.5）不写回，避免高亮项和真实倍速对不上。
         let rate = defaults.double(forKey: "player.defaultRate")
         playbackRate = rate > 0 ? min(max(rate, 0.5), 3.0) : 1.0
         danmakuEnabled = defaults.object(forKey: "player.danmakuEnabled") as? Bool ?? true

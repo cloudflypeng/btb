@@ -42,7 +42,7 @@ var (
 
 // rpcTimeout is the upper bound for one RPC call. The iOS app cannot cancel
 // a gomobile call, so the kernel has to end it by itself.
-const rpcTimeout = 12 * time.Second
+const rpcTimeout = 8 * time.Second
 
 type runtime struct {
 	logger  *slog.Logger

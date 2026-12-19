@@ -64,9 +64,11 @@ struct MobileHotTabTopRow: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 8) {
+                        // UP 名固定宽度并截尾：不让它把播放量挤成两行，也避免出现半个字。
                         Text(video.ownerName)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .frame(width: 72, alignment: .leading)
 
                         // 数字段固定单行、不折行也不被压缩；UP 名空间不够时自己截断。
                         HStack(spacing: 3) {

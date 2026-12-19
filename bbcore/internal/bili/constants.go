@@ -104,7 +104,7 @@ const (
 	defaultHTTPTimeout = 30 * time.Second
 	// defaultRequestTimeout is the per-attempt timeout for a single upstream
 	// call. The outer cap above only matters if retries stack up.
-	defaultRequestTimeout = 10 * time.Second
+	defaultRequestTimeout = 6 * time.Second
 	// buvidWaitCap is how long the first request waits for the buvid
 	// bootstrap to finish before it continues without it.
 	buvidWaitCap = 5 * time.Second
