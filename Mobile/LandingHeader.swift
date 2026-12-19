@@ -123,17 +123,19 @@ struct MobileLandingSegmented<T: Hashable>: View {
                 Button {
                     onSelect(item.value)
                 } label: {
-                    VStack(spacing: 0) {
-                        Text(item.title)
-                            .biliFont(.segTab(selected))
-                            .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
-                        Capsule()
-                            .fill(Bili.pink)
-                            .frame(width: 36, height: 3)
-                            .opacity(selected ? 1 : 0)
-                            .padding(.top, 6)
-                    }
-                    .contentShape(Rectangle())
+                    // The underline sits in the background so it never widens the
+                    // label: the gap between the words stays exactly the spacing.
+                    Text(item.title)
+                        .biliFont(.segTab(selected))
+                        .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                        .padding(.bottom, 9)
+                        .background(alignment: .bottom) {
+                            Capsule()
+                                .fill(Bili.pink)
+                                .frame(width: 36, height: 3)
+                                .opacity(selected ? 1 : 0)
+                        }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.title)

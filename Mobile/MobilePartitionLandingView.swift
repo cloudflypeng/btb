@@ -104,7 +104,6 @@ struct MobilePartitionLandingView: View {
             MobileLandingStateView(
                 icon: "rectangle.on.rectangle",
                 title: LandingCopy.partitionEmptyTitle,
-                subtitle: LandingCopy.partitionEmptyAction,
                 actionTitle: LandingCopy.partitionEmptyAction,
                 action: { dismiss() }
             )
