@@ -41,6 +41,43 @@ enum LandingCopy {
     static let clearHistoryConfirmAction = "清空"
 }
 
+/// 播放页（简介 / 评论 tab、分享·更多弹层）的文案收口（规格 §1 / §3）。
+enum PlayerCopy {
+    // MARK: 评论区
+    static let commentsEmptyTitle = "评论还没有内容"
+    static let commentsEmptyAction = "来发第一条评论"
+    static let commentInputPlaceholder = "说点什么…"
+    static let commentInputLabel = "发一条友善的评论"
+    static let commentSend = "发送"
+    static let commentSendFailed = "发送失败，请重试"
+    static let commentReply = "回复"
+    static let commentExpand = "展开全文"
+    static let commentCollapse = "收起全文"
+    static let commentMore = "更多"
+    static let commentSortHot = "最热"
+    static let commentSortLatest = "最新"
+    static let commentSortTitle = "最热 · 最新"
+    static let commentSortLabel = "评论排序"
+    static let commentNoMore = "没有更多评论了"
+    static func commentRepliesAll(_ count: Int) -> String {
+        "查看全部 \(count) 条回复 ›"
+    }
+
+    // MARK: 分享 / 更多弹层
+    static let shareSystem = "系统分享"
+    static let shareCopyLink = "复制链接"
+    static let shareCopied = "链接已复制"
+    static let tileDownload = "缓存到本地"
+    static let tileWatchLater = "稍后再看"
+    static let tileCast = "投屏"
+    static let tileCached = "已缓存"
+    static let settingRate = "倍速"
+    static let settingAutoPlay = "自动连播"
+    static let settingSubtitle = "字幕"
+    static let settingQuality = "清晰度"
+    static let settingDanmaku = "弹幕设置"
+}
+
 /// 通用空态 / 错误态组件（规格 §6）：图标 32 `ink3` + 主文案 15 `ink2` + 动作 13 `pink`。
 /// 所有页面的空 / 错文案都走 `LandingCopy`，改文案只改一处。
 struct MobileLandingStateView: View {

@@ -12,7 +12,35 @@ enum MobileCoreTransportFactory {
 #if canImport(BTBCore)
         return EmbeddedTransport()
 #else
-        return HTTPCoreClient()
+        // The iOS app runs bbcore inside its own process through the BTBCore
+        // framework. Without that framework there is no core to talk to, and
+        // the HTTP fallback would point at 127.0.0.1:8787 where nothing
+        // listens on a device: the app would look alive and never load a
+        // single item. Fail loudly instead.
+        return UnavailableCoreTransport()
 #endif
+    }
+}
+
+/// Stands in when the iOS build has no BBcore framework. Every call fails
+/// with an explicit reason, so the app shows the error instead of pretending
+/// to work.
+final class UnavailableCoreTransport: CoreTransport, @unchecked Sendable {
+    private let message = "缺少 BTBCore 框架，bbcore 无法在 iOS 上运行"
+
+    func start() async throws {
+        throw BBCoreError.launchFailed(message)
+    }
+
+    func stop() async {}
+
+    func call(_ method: String, params: [String: JSONValue]) async throws -> JSONValue {
+        throw BBCoreError.launchFailed(message)
+    }
+
+    func events() -> AsyncStream<CoreEvent> {
+        AsyncStream { continuation in
+            continuation.finish()
+        }
     }
 }

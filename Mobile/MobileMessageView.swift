@@ -24,6 +24,8 @@ struct MobileMessageView: View {
     @State private var showNewFollowers = false
     @State private var selectedSeason: MobileAnimeRoute?
     @State private var isResolvingVideo = false
+    /// 等待状态机：0–400ms 不显示 → 400ms–超时 骨架 → 超时 切失败态（设计规格 §2）。
+    @State private var wait = MobileWaitMachine()
 
     private var state: BiliMessagesState { model.biliMessages }
 
@@ -48,6 +50,12 @@ struct MobileMessageView: View {
                 await model.loadBiliMessages()
             }
         }
+        .mobileWait(
+            pending: state.isLoading && state.items.isEmpty && state.system == nil,
+            failed: state.error != nil,
+            machine: wait
+        )
+        .mobileOfflineBanner()
     }
 
     // MARK: 页头（高 32，上距 15）
@@ -129,57 +137,79 @@ struct MobileMessageView: View {
                 .frame(maxWidth: .infinity, minHeight: 520)
             }
             .scrollIndicators(.hidden)
-        } else if state.isLoading && state.items.isEmpty && state.system == nil && state.error == nil {
-            messageScroll {
-                if filter == nil { entriesPlaceholder }
-                BiliMessageSkeleton()
-            }
-        } else if let error = state.error, state.items.isEmpty && state.system == nil {
-            messageScroll {
-                BiliMessageStateView(
-                    icon: "exclamationmark.triangle",
-                    title: error,
-                    message: nil,
-                    actionTitle: "重试"
-                ) {
-                    Task { await model.loadBiliMessages(force: true) }
-                }
-                .padding(.top, 120)
-            }
         } else {
-            let rows = visibleRows
-            if rows.isEmpty {
+            switch wait.phase {
+            case .failed:
                 messageScroll {
-                    if filter == nil { entries }
-                    BiliMessageStateView(
-                        icon: "bell.slash",
-                        title: "还没有新消息",
-                        message: "有人回复、@你或点赞时会出现在这里",
-                        actionTitle: nil,
-                        action: nil
-                    )
-                    .padding(.top, 90)
-                }
-            } else {
-                messageScroll {
-                    if filter == nil {
-                        entries
-                        systemRow
-                    }
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows) { item in
-                            BiliMessageRow(
-                                item: item,
-                                isUnread: isUnread(item),
-                                showsDivider: item.id != rows.last?.id
-                            ) {
-                                open(item)
-                            }
+                    if state.items.isEmpty && state.system == nil {
+                        MobileFailureState { retryMessages() }
+                            .padding(.top, 120)
+                    } else {
+                        // 已经有旧消息：失败只是一条轻提示，不清空列表。
+                        VStack(spacing: 0) {
+                            MobileFailureBanner { retryMessages() }
+                            messageRows
                         }
+                    }
+                }
+            case .skeleton:
+                messageScroll {
+                    if filter == nil { entriesPlaceholder }
+                    BiliMessageSkeleton()
+                }
+            case .waiting:
+                messageScroll {
+                    Color.clear.frame(height: 40)
+                }
+            case .idle:
+                let rows = visibleRows
+                if rows.isEmpty {
+                    messageScroll {
+                        if filter == nil { entries }
+                        BiliMessageStateView(
+                            icon: "bell.slash",
+                            title: "还没有新消息",
+                            message: "有人回复、@你或点赞时会出现在这里",
+                            actionTitle: nil,
+                            action: nil
+                        )
+                        .padding(.top, 90)
+                    }
+                } else {
+                    messageScroll {
+                        messageRows
                     }
                 }
             }
         }
+    }
+
+    /// 会话列表（三格入口 + 系统通知 + 会话行）。
+    @ViewBuilder
+    private var messageRows: some View {
+        let rows = visibleRows
+        if filter == nil {
+            entries
+            systemRow
+        }
+        LazyVStack(spacing: 0) {
+            ForEach(rows) { item in
+                BiliMessageRow(
+                    item: item,
+                    isUnread: isUnread(item),
+                    showsDivider: item.id != rows.last?.id
+                ) {
+                    open(item)
+                }
+            }
+        }
+    }
+
+    /// 「重试」：立刻回到骨架态；`loadBiliMessages(force:)` 会用新的请求序号
+    /// 覆盖上一次（旧结果回来时会被丢弃，不会叠请求）。
+    private func retryMessages() {
+        wait.retry()
+        Task { await model.loadBiliMessages(force: true) }
     }
 
     private var visibleRows: [BiliMessageItem] {
@@ -391,7 +421,7 @@ private struct BiliMessageRow: View {
                 }
                 .accessibilityHidden(true)
         } else {
-            BiliCover(url: item.avatarURL, fill: Bili.skeletonFill(scheme))
+            MobileCoverImage(url: item.avatarURL, fill: Bili.skeletonFill(scheme))
                 .frame(width: 40, height: 40)
                 .clipShape(Circle())
                 .accessibilityHidden(true)

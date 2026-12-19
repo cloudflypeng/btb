@@ -13,6 +13,8 @@ struct MobileDynamicView: View {
     @State private var selectedUP: MobileUPRoute?
     @State private var showFollowing = false
     @State private var selectedCard: DynamicCard?
+    /// 等待状态机：0–400ms 不显示 → 400ms–超时 骨架 → >超时 切失败态（设计规格 §2）。
+    @State private var wait = MobileWaitMachine()
 
     private var state: BiliDynamicFeedState { model.biliDynamicState(segment) }
 
@@ -41,6 +43,12 @@ struct MobileDynamicView: View {
             guard model.hasAccount else { return }
             Task { await model.loadBiliDynamic(segment: newValue) }
         }
+        .mobileWait(
+            pending: state.isLoading && state.cards.isEmpty,
+            failed: state.error != nil,
+            machine: wait
+        )
+        .mobileOfflineBanner()
     }
 
     // MARK: 分段条（高 40）
@@ -154,7 +162,7 @@ struct MobileDynamicView: View {
                                 selectedUP = MobileUPRoute(mid: up.mid, name: up.name, avatarURL: up.avatarURL)
                             } label: {
                                 VStack(spacing: 6) {
-                                    BiliCover(url: up.avatarURL, fill: Bili.skeletonFill(scheme))
+                                    MobileCoverImage(url: up.avatarURL, fill: Bili.skeletonFill(scheme))
                                         .frame(width: 48, height: 48)
                                         .clipShape(Circle())
                                     BiliFrequentName(text: up.name)
@@ -191,54 +199,71 @@ struct MobileDynamicView: View {
     @ViewBuilder
     private var feedContent: some View {
         let cards = state.cards.filter { !hiddenIDs.contains($0.id) }
-        if state.isLoading && cards.isEmpty {
+        switch wait.phase {
+        case .failed:
+            if cards.isEmpty {
+                MobileFailureState { retryDynamic() }
+                    .padding(.top, 110)
+            } else {
+                // 已经有旧数据：失败只是一条轻提示，不清空列表。
+                VStack(spacing: 0) {
+                    MobileFailureBanner { retryDynamic() }
+                    dynamicCards(cards)
+                }
+            }
+        case .skeleton:
             VStack(spacing: 0) {
                 BiliDynamicSkeleton()
                 cardGap
                 BiliDynamicSkeleton()
                 cardGap
             }
-        } else if let error = state.error, cards.isEmpty {
-            BiliMessageStateView(
-                icon: "exclamationmark.triangle",
-                title: error,
-                message: nil,
-                actionTitle: "重试"
-            ) {
-                Task { await model.loadBiliDynamic(segment: segment, force: true) }
-            }
-            .padding(.top, 110)
-        } else if cards.isEmpty {
-            BiliMessageStateView(
-                icon: "play.rectangle",
-                title: segment == .video ? "还没有视频动态" : "还没有关注动态",
-                message: segment == .video ? "关注的人投稿视频时会出现在这里" : "关注的人发动态时会出现在这里",
-                actionTitle: nil,
-                action: nil
-            )
-            .padding(.top, 110)
-        } else {
-            ForEach(cards) { card in
-                BiliDynamicCard(
-                    card: card,
-                    onOpenVideo: { video in openVideo(video, card: card) },
-                    onOpenUP: { author in openUP(author) },
-                    onOpenCard: { selectedCard = card },
-                    onHide: { hiddenIDs.insert(card.id) },
-                    onRefresh: { Task { await model.loadBiliDynamic(segment: segment, force: true) } }
+        case .waiting:
+            Color.clear.frame(height: 80)
+        case .idle:
+            if cards.isEmpty {
+                BiliMessageStateView(
+                    icon: "play.rectangle",
+                    title: segment == .video ? "还没有视频动态" : "还没有关注动态",
+                    message: segment == .video ? "关注的人投稿视频时会出现在这里" : "关注的人发动态时会出现在这里",
+                    actionTitle: nil,
+                    action: nil
                 )
-                .onAppear {
-                    if card.id == cards.last?.id {
-                        Task { await model.loadMoreBiliDynamic(segment: segment) }
-                    }
+                .padding(.top, 110)
+            } else {
+                dynamicCards(cards)
+            }
+        }
+    }
+
+    /// 「重试」：立刻回到骨架态；按钮本身禁用 1s 防连点。
+    private func retryDynamic() {
+        wait.retry()
+        Task { await model.loadBiliDynamic(segment: segment, force: true) }
+    }
+
+    @ViewBuilder
+    private func dynamicCards(_ cards: [DynamicCard]) -> some View {
+        ForEach(cards) { card in
+            BiliDynamicCard(
+                card: card,
+                onOpenVideo: { video in openVideo(video, card: card) },
+                onOpenUP: { author in openUP(author) },
+                onOpenCard: { selectedCard = card },
+                onHide: { hiddenIDs.insert(card.id) },
+                onRefresh: { Task { await model.loadBiliDynamic(segment: segment, force: true) } }
+            )
+            .onAppear {
+                if card.id == cards.last?.id {
+                    Task { await model.loadMoreBiliDynamic(segment: segment) }
                 }
-                cardGap
             }
-            if state.isLoadingMore {
-                ProgressView()
-                    .tint(Bili.pink)
-                    .padding(.vertical, 16)
-            }
+            cardGap
+        }
+        if state.isLoadingMore {
+            ProgressView()
+                .tint(Bili.pink)
+                .padding(.vertical, 16)
         }
     }
 
@@ -334,7 +359,7 @@ private struct BiliDynamicCard: View {
             Button {
                 onOpenUP(card.author)
             } label: {
-                BiliCover(url: card.author.avatarURL, fill: Bili.skeletonFill(scheme))
+                MobileCoverImage(url: card.author.avatarURL, fill: Bili.skeletonFill(scheme))
                     .frame(width: 38, height: 38)
                     .clipShape(Circle())
             }
@@ -485,7 +510,7 @@ private struct BiliDynamicCard: View {
     }
 
     private func videoCover(_ video: DynamicVideoAttachment) -> some View {
-        BiliCover(url: video.coverURL)
+        MobileCoverImage(url: video.coverURL)
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(alignment: .bottom) {
@@ -533,7 +558,7 @@ private struct BiliDynamicCard: View {
     @ViewBuilder
     private var pictureContent: some View {
         if pictures.count == 1, let picture = pictures.first {
-            BiliCover(url: picture.url)
+            MobileCoverImage(url: picture.url)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .padding(.horizontal, 12)
@@ -543,7 +568,7 @@ private struct BiliDynamicCard: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
                 ForEach(pictures.prefix(9)) { picture in
                     GeometryReader { geo in
-                        BiliCover(url: picture.url)
+                        MobileCoverImage(url: picture.url)
                             .frame(width: geo.size.width, height: geo.size.width)
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }

@@ -224,7 +224,7 @@ extension AppModel {
                     commentNextOffset = result.nextOffset
                 } catch {
                     guard detailBVID == video.bvid else { return }
-                    commentsError = "评论加载失败"
+                    commentsError = "加载失败，请重试"
                 }
                 relation = await relationTask
                 isLoadingComments = false
@@ -309,7 +309,7 @@ extension AppModel {
             commentPage = nextPage
             commentNextOffset = result.nextOffset
         } catch {
-            commentsError = "更多评论加载失败"
+            commentsError = "加载失败，请重试"
         }
     }
 
@@ -336,7 +336,7 @@ extension AppModel {
             commentPage = 1
             commentNextOffset = result.nextOffset
         } catch {
-            commentsError = "评论加载失败"
+            commentsError = "加载失败，请重试"
         }
     }
 
@@ -373,7 +373,7 @@ extension AppModel {
             showToast(comment == nil ? "评论已发布" : "回复已发布")
             return true
         } catch {
-            showToast(comment == nil ? "评论发布失败，请稍后重试" : "回复失败，请稍后重试")
+            showToast(comment == nil ? "发送失败，请重试" : "回复失败，请重试")
             return false
         }
     }

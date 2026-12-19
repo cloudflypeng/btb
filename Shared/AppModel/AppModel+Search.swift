@@ -176,6 +176,10 @@ extension AppModel {
     }
 
     func loadSearchFirstPage(tab: SearchTab, request: UUID) async {
+        // This load supersedes any search request that is still running: drop
+        // it so the previous attempt cannot join this one and deliver a late
+        // result onto the new page.
+        await core.invalidateCoalescedCalls(method: "search.type")
         do {
             if tab == .all {
                 let result = try await fetchSearchAll(keyword: activeSearchKeyword)
@@ -302,7 +306,7 @@ extension AppModel {
             "page": .number(1),
             "page_size": .number(10),
         ]
-        guard let value = try? await core.call("search.type", params: params),
+        guard let value = try? await core.coalescedCall("search.type", params: params),
               let response = try? CoreCoding.decode(UpstreamResponse<SearchPageData<T>>.self, from: value),
               response.code == 0 else {
             return []
@@ -378,7 +382,7 @@ extension AppModel {
                 params["tids"] = .string(searchTID)
             }
         }
-        let value = try await core.call("search.type", params: params)
+        let value = try await core.coalescedCall("search.type", params: params)
         let response = try CoreCoding.decode(UpstreamResponse<SearchPageData<T>>.self, from: value)
         guard response.code == 0 else {
             throw BBCoreError.upstream(code: response.code, message: response.message ?? "搜索失败")
@@ -391,7 +395,7 @@ extension AppModel {
     }
 
     func fetchSearchVideos(_ keyword: String, page: Int) async throws -> [VideoItem] {
-        let value = try await core.call("search.type", params: [
+        let value = try await core.coalescedCall("search.type", params: [
             "keyword": .string(keyword),
             "search_type": .string("video"),
             "page": .number(Double(page)),
@@ -444,7 +448,7 @@ extension AppModel {
         isSearchSuggesting = true
         defer { isSearchSuggesting = false }
         do {
-            let value = try await core.call("search.suggest", params: ["term": .string(term)])
+            let value = try await core.coalescedCall("search.suggest", params: ["term": .string(term)])
             let response = try CoreCoding.decode(SearchSuggestPayload.self, from: value)
             guard term == searchTerm.trimmingCharacters(in: .whitespacesAndNewlines),
                   term != activeSearchKeyword else { return }
@@ -459,7 +463,7 @@ extension AppModel {
     }
 
     func fetchSearchHotWords(method: String) async throws -> [SearchHotWord] {
-        let value = try await core.call(method, params: ["limit": .number(30)])
+        let value = try await core.coalescedCall(method, params: ["limit": .number(30)])
         let response = try CoreCoding.decode(SearchHotPayload.self, from: value)
         guard (response.code ?? 0) == 0 else {
             throw BBCoreError.upstream(code: response.code ?? -1, message: "热搜加载失败")

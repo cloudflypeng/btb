@@ -2,15 +2,35 @@ import AVKit
 import SwiftUI
 import UIKit
 
+/// 播放页的两个内容区（规格 §1.1）：简介与评论互斥显示。
+enum PlayerInfoTab {
+    case intro
+    case comments
+}
+
 struct MobilePlayerView: View {
     let video: VideoItem
 
     @Environment(AppModel.self) private var model
     @Environment(MobileRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
-    @State private var isCommentsExpanded = false
     @State private var isTitleExpanded = false
-    @State private var commentSortLabel = "最热"
+    /// 简介 / 评论：两个内容区互斥显示（规格 §1.1）。
+    @State private var infoTab: PlayerInfoTab = .intro
+    /// 评论输入（规格 §1.2）。
+    @State private var commentText = ""
+    @State private var replyTarget: VideoComment?
+    @FocusState private var isCommentFieldFocused: Bool
+    /// 等待状态机：简介区 / 评论区各一个（设计规格 §2）。
+    @State private var detailWait = MobileWaitMachine()
+    @State private var commentWait = MobileWaitMachine()
+    /// 视图自己发起的加载：重试时先作废上一次（取消任务 + 等它结束），再发新的。
+    @State private var watchPageTask: Task<Void, Never>?
+    @State private var commentTask: Task<Void, Never>?
+    /// 分享 / 更多弹层（规格 §3）：控制层「更多」与操作栏「分享」共用一个 sheet。
+    @State private var presentedSheet: PlayerSheet?
+    /// 画面填充（D1 捏合）从播控层提到页面，弹层里也能切。
+    @State private var isFill = false
     @State private var ownerFans: Int?
     @State private var ownerVideos: Int?
     /// Owned here so the progress line under the video can read it.
@@ -25,9 +45,15 @@ struct MobilePlayerView: View {
     @State private var dismissOffset: CGFloat = 0
     /// DLNA casting: discovery, the session, and the sheet that drives them.
     @State private var cast = MobileCastController()
-    @State private var isCastSheetPresented = false
 
     private var isLandscape: Bool { verticalSizeClass == .compact }
+
+    /// 页面能弹出的 sheet：分享·更多弹层与投屏弹层（同一时刻只会有一个）。
+    private enum PlayerSheet: String, Identifiable {
+        case share
+        case cast
+        var id: String { rawValue }
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -51,7 +77,9 @@ struct MobilePlayerView: View {
             #if DEBUG
             btbDebugLog("detail: task bvid=\(video.bvid)")
             #endif
-            isCommentsExpanded = false
+            infoTab = .intro
+            commentText = ""
+            replyTarget = nil
             cast.attach(core: model.core)
             playback.onStopCast = {
                 Task { await cast.stop(playback: playback) }
@@ -96,13 +124,28 @@ struct MobilePlayerView: View {
             }
             model.closeVideo(bvid: video.bvid)
         }
-        .sheet(isPresented: $isCastSheetPresented) {
-            MobileCastSheet(
-                video: video,
-                playback: playback,
-                cast: cast
-            ) {
-                isCastSheetPresented = false
+        .sheet(item: $presentedSheet) { sheet in
+            switch sheet {
+            case .share:
+                MobilePlayerShareSheet(
+                    video: video,
+                    detail: detail,
+                    playback: playback,
+                    onCast: { openCastSheet() }
+                )
+                .environment(model)
+                // 半屏 sheet：顶圆角 8 + 自绘拖拽条（系统的拖拽条藏掉）。
+                .presentationDetents([.fraction(0.62)])
+                .presentationBackground(.clear)
+                .presentationDragIndicator(.hidden)
+            case .cast:
+                MobileCastSheet(
+                    video: video,
+                    playback: playback,
+                    cast: cast
+                ) {
+                    presentedSheet = nil
+                }
             }
         }
     }
@@ -116,9 +159,11 @@ struct MobilePlayerView: View {
                 playback: playback,
                 thumbnails: thumbnails,
                 fillsScreen: isLandscape,
+                isFill: $isFill,
                 dismissOffset: $dismissOffset,
                 onDismiss: closePlayer,
-                onCast: { isCastSheetPresented = true }
+                onCast: { openCastSheet() },
+                onOpenShareSheet: { presentedSheet = .share }
             )
             .background(Color.black)
 
@@ -137,23 +182,75 @@ struct MobilePlayerView: View {
         router.dismiss()
     }
 
+    /// 简介区与评论区互斥（规格 §1.1）：视频区常驻在上方，切 tab 不重建它，
+    /// 播放不会被打断。
     private var videoDetails: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    infoTabs(proxy: proxy)
-                        .id("player.top")
-                    ownerRow
-                    titleSection
-                    statsRow
-                    actionSection
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                infoTabs
+                if infoTab == .intro {
+                    introSection
+                } else {
                     commentsSection
-                        .id("player.comments")
-                    relatedSection
                 }
             }
-            .scrollIndicators(.hidden)
-            .background(Bili.canvas(scheme))
+        }
+        .scrollIndicators(.hidden)
+        .background(Bili.canvas(scheme))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            commentInputInset
+        }
+        .mobileWait(
+            pending: model.isLoadingDetail,
+            failed: model.detailError != nil,
+            machine: detailWait
+        )
+        .mobileOfflineBanner()
+    }
+
+    /// 简介区：UP 行 + 标题 + 数据行 + 操作栏 + 相关推荐。
+    private var introSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if detailWait.phase == .failed {
+                if detail == nil {
+                    // 信息区加载失败：统一的失败态 + 「重试」（下方元信息照常显示）。
+                    MobileFailureState { retryWatchPage() }
+                        .padding(.vertical, 12)
+                } else {
+                    // 已经有旧数据：失败只是一条轻提示，不清空内容。
+                    MobileFailureBanner { retryWatchPage() }
+                }
+            }
+            ownerRow
+            titleSection
+            statsRow
+            actionSection
+            relatedSection
+        }
+    }
+
+    /// 「重试」：立刻回到骨架态，并作废上一次还挂着的请求（取消 + 等它结束），
+    /// 再发一个新的，不会叠请求。
+    private func retryWatchPage() {
+        detailWait.retry()
+        let previous = watchPageTask
+        watchPageTask = Task { @MainActor in
+            previous?.cancel()
+            await previous?.value
+            // 已经被更新的一次重试作废了：不再发请求。
+            guard !Task.isCancelled else { return }
+            // 旧请求留下的错误丢掉：新的请求说了算。
+            model.detailError = nil
+            await model.loadWatchPage(for: video, force: true)
+        }
+    }
+
+    /// 投屏弹层：从分享·更多弹层里点「投屏」进来时，先把那个 sheet 收掉。
+    private func openCastSheet() {
+        presentedSheet = nil
+        Task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            presentedSheet = .cast
         }
     }
 
@@ -172,20 +269,17 @@ struct MobilePlayerView: View {
         model.commentTotal > 0 ? "评论 \(MobileFormat.count(model.commentTotal))" : "评论"
     }
 
-    private func infoTabs(proxy: ScrollViewProxy) -> some View {
+    /// 简介 / 评论 tab（规格 §1.1）：选中项 `pink` + 20×3 圆角 2 下划线。
+    private var infoTabs: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                infoTabButton("简介", selected: true) {
-                    withAnimation(BtbMotion.snappy) {
-                        proxy.scrollTo("player.top", anchor: .top)
-                    }
+                infoTabButton("简介", selected: infoTab == .intro) {
+                    selectInfoTab(.intro)
                 }
-                infoTabButton(commentsTabTitle, selected: false) {
-                    withAnimation(BtbMotion.snappy) {
-                        proxy.scrollTo("player.comments", anchor: .top)
-                    }
+                commentTabButton(selected: infoTab == .comments) {
+                    selectInfoTab(.comments)
                 }
-                .padding(.leading, 26)
+                .padding(.leading, 34)
                 Spacer(minLength: 0)
                 danmakuToggle
             }
@@ -201,6 +295,21 @@ struct MobilePlayerView: View {
         }
     }
 
+    /// 切 tab：只换内容区，视频区不动，播放不中断。
+    private func selectInfoTab(_ tab: PlayerInfoTab) {
+        guard infoTab != tab else { return }
+        withAnimation(BtbMotion.snappy) { infoTab = tab }
+        if tab == .comments {
+            loadCommentsIfNeeded()
+        }
+    }
+
+    /// 首次进入评论 tab 自动拉评论；已经在加载 / 已经有了就不再拉一次。
+    private func loadCommentsIfNeeded() {
+        guard !model.isLoadingComments, model.comments.isEmpty else { return }
+        Task { await model.reloadComments() }
+    }
+
     private func infoTabButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
@@ -209,14 +318,43 @@ struct MobilePlayerView: View {
                 .frame(height: 44)
                 .overlay(alignment: .bottom) {
                     if selected {
-                        Capsule()
-                            .fill(Bili.pink)
-                            .frame(width: 20, height: 3)
+                        tabUnderline
                     }
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// 「评论 1.2万」：名字 15，数字 12（规格 §1.1）。
+    private func commentTabButton(selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text("评论")
+                    .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Bili.pink : Bili.ink2(scheme))
+                if model.commentTotal > 0 {
+                    Text(MobileFormat.count(model.commentTotal))
+                        .font(.system(size: 12))
+                        .foregroundStyle(selected ? Bili.pink : Bili.ink3(scheme))
+                }
+            }
+            .frame(height: 44)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    tabUnderline
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 选中 tab 下的 20×3 圆角 2 下划线。
+    private var tabUnderline: some View {
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(Bili.pink)
+            .frame(width: 20, height: 3)
     }
 
     private var danmakuToggle: some View {
@@ -421,7 +559,12 @@ struct MobilePlayerView: View {
 
     private var actionSection: some View {
         VStack(spacing: 0) {
-            MobileVideoActionBar(video: video, detail: detail, playback: playback)
+            MobileVideoActionBar(
+                video: video,
+                detail: detail,
+                playback: playback,
+                onShare: { presentedSheet = .share }
+            )
             Rectangle()
                 .fill(Bili.canvasAlt(scheme))
                 .frame(maxWidth: .infinity)
@@ -439,6 +582,11 @@ struct MobilePlayerView: View {
         }
         .padding(.top, 12)
         .padding(.horizontal, 16)
+        .mobileWait(
+            pending: model.isLoadingComments && model.comments.isEmpty,
+            failed: model.commentsError != nil,
+            machine: commentWait
+        )
     }
 
     private var commentsHeader: some View {
@@ -451,44 +599,183 @@ struct MobilePlayerView: View {
 
             Menu {
                 Button {
-                    commentSortLabel = "最热"
+                    Task { await model.setCommentSort(0) }
                 } label: {
-                    if commentSortLabel == "最热" {
-                        Label("最热", systemImage: "checkmark")
+                    if model.commentSort == 0 {
+                        Label(PlayerCopy.commentSortHot, systemImage: "checkmark")
                     } else {
-                        Text("最热")
+                        Text(PlayerCopy.commentSortHot)
                     }
                 }
                 Button {
-                    commentSortLabel = "最新"
+                    Task { await model.setCommentSort(1) }
                 } label: {
-                    if commentSortLabel == "最新" {
-                        Label("最新", systemImage: "checkmark")
+                    if model.commentSort == 1 {
+                        Label(PlayerCopy.commentSortLatest, systemImage: "checkmark")
                     } else {
-                        Text("最新")
+                        Text(PlayerCopy.commentSortLatest)
                     }
                 }
             } label: {
-                Text("最热 · 最新")
+                Text(PlayerCopy.commentSortTitle)
                     .font(.system(size: 13))
                     .foregroundStyle(Bili.ink3(scheme))
                     .frame(height: 26)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel(PlayerCopy.commentSortLabel)
         }
         .frame(height: 26)
     }
 
     @ViewBuilder
     private var commentsBody: some View {
-        if model.isLoadingComments && model.comments.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
-        } else if !model.hasAccount {
-            loggedOutCommentPrompt
-        } else {
-            loggedInComments
+        switch commentWait.phase {
+        case .failed:
+            if model.comments.isEmpty {
+                MobileFailureState { retryComments() }
+            } else {
+                // 已经有旧评论：失败只是一条轻提示，不清空列表。
+                VStack(alignment: .leading, spacing: 0) {
+                    MobileFailureBanner { retryComments() }
+                    commentsList
+                    commentFooter
+                }
+            }
+        case .skeleton:
+            commentSkeleton
+        case .waiting:
+            Color.clear.frame(height: 40)
+        case .idle:
+            if model.comments.isEmpty {
+                commentEmptyState
+            } else {
+                commentsList
+                commentFooter
+            }
+        }
+    }
+
+    /// 「重试」：立刻回到骨架态，并作废上一次还挂着的请求（取消 + 等它结束），
+    /// 再发一个新的，不会叠请求。
+    ///
+    /// 界面超时阈值（`MobileWaitState.timeout`）≥ 内核单请求超时，所以正常情况下
+    /// 能走到失败态时上一次请求已经结束。
+    private func retryComments() {
+        commentWait.retry()
+        let previous = commentTask
+        commentTask = Task { @MainActor in
+            previous?.cancel()
+            await previous?.value
+            // 已经被更新的一次重试作废了：不再发请求。
+            guard !Task.isCancelled else { return }
+            // 旧请求留下的错误丢掉：新的请求说了算。
+            model.commentsError = nil
+            await model.reloadComments()
+        }
+    }
+
+    private var commentSkeleton: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(alignment: .top, spacing: 10) {
+                    Circle()
+                        .fill(Bili.skeletonFill(scheme))
+                        .frame(width: 32, height: 32)
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Bili.skeletonFill(scheme))
+                            .frame(width: 96, height: 12)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Bili.skeletonFill(scheme))
+                            .frame(width: 200, height: 14)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Bili.skeletonFill(scheme))
+                            .frame(width: 160, height: 14)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .redacted(reason: .placeholder)
+    }
+
+    private var commentEmptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 32))
+                .foregroundStyle(Bili.ink3(scheme))
+            Text(PlayerCopy.commentsEmptyTitle)
+                .font(.system(size: 13))
+                .foregroundStyle(Bili.ink3(scheme))
+            Button {
+                if model.hasAccount {
+                    isCommentFieldFocused = true
+                } else {
+                    model.presentLogin()
+                }
+            } label: {
+                Text(PlayerCopy.commentsEmptyAction)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.pink)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 96)
+    }
+
+    private var commentsList: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(model.comments) { comment in
+                MobileCommentRow(
+                    comment: comment,
+                    isEnabled: model.hasAccount,
+                    onLike: {
+                        Task { await model.toggleCommentLike(comment) }
+                    },
+                    onReply: {
+                        beginReply(to: comment)
+                    }
+                )
+            }
+        }
+    }
+
+    /// 点「回复」：没有线程页，就把这条根评论设为回复目标并聚焦输入框。
+    private func beginReply(to comment: VideoComment) {
+        guard model.hasAccount else {
+            model.presentLogin()
+            return
+        }
+        replyTarget = comment
+        isCommentFieldFocused = true
+    }
+
+    private var commentFooter: some View {
+        InfiniteScrollFooter(
+            isLoading: model.isLoadingComments,
+            hasMore: model.comments.count < model.commentTotal,
+            failed: model.commentsError != nil,
+            endText: PlayerCopy.commentNoMore
+        ) {
+            Task { await model.loadMoreComments() }
+        }
+    }
+
+    // MARK: - 底部输入栏
+
+    /// 评论 tab 底部吸底的一条：已登录是输入栏，未登录是「登录 / 查看更多评论」。
+    @ViewBuilder
+    private var commentInputInset: some View {
+        if infoTab == .comments {
+            if model.hasAccount {
+                commentInputBar
+            } else {
+                loggedOutCommentPrompt
+            }
         }
     }
 
@@ -506,139 +793,109 @@ struct MobilePlayerView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 50)
+            .background(Bili.canvas(scheme))
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(Bili.line(scheme))
+                    .frame(height: 0.5)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private var loggedInComments: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            commentInputBar
-                .padding(.bottom, 12)
-
-            if model.comments.isEmpty {
-                Text("还没有评论，来抢沙发")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink3(scheme))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 64)
-
-                if model.comments.count < model.commentTotal {
-                    commentFooter
-                }
-            } else {
-                commentsList
-                commentsFooterControls
-            }
-        }
-    }
-
     private var commentInputBar: some View {
-        Button {
-            // 占位输入条：本轮只按规格画样式。
-        } label: {
-            HStack {
-                Text("发一条友善的评论")
+        HStack(spacing: 8) {
+            AvatarView(url: model.activeAccount?.avatarURL, size: 32)
+
+            HStack(spacing: 6) {
+                TextField(commentPlaceholder, text: $commentText, axis: .vertical)
                     .font(.system(size: 13))
-                    .foregroundStyle(Bili.ink3(scheme))
-                Spacer(minLength: 0)
+                    .foregroundStyle(Bili.ink(scheme))
+                    .lineLimit(1...3)
+                    .focused($isCommentFieldFocused)
+                    .accessibilityLabel(PlayerCopy.commentInputLabel)
+
+                if replyTarget != nil {
+                    Button {
+                        replyTarget = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Bili.ink3(scheme))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消回复")
+                }
             }
-            .padding(.leading, 14)
-            .frame(maxWidth: .infinity)
-            .frame(height: 36)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
             .background(
                 Bili.canvasAlt(scheme),
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
 
-    @ViewBuilder
-    private var commentsList: some View {
-        let visible = isCommentsExpanded ? model.comments : Array(model.comments.prefix(3))
-        LazyVStack(alignment: .leading, spacing: 16) {
-            ForEach(visible) { comment in
-                MobileCommentRow(comment: comment)
-            }
+            sendButton
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Bili.canvas(scheme))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Bili.line(scheme))
+                .frame(height: 0.5)
         }
     }
 
-    @ViewBuilder
-    private var commentsFooterControls: some View {
-        if !isCommentsExpanded, model.comments.count > 3 {
-            commentExpandButton
-                .padding(.top, 12)
-        } else {
-            if model.comments.count < model.commentTotal {
-                commentFooter
-                    .padding(.top, 4)
-            }
-            if isCommentsExpanded, model.comments.count > 3 {
-                commentCollapseButton
-                    .padding(.top, 12)
-            }
+    private var commentPlaceholder: String {
+        if let replyTarget {
+            return "回复 \(replyTarget.author)"
         }
+        return PlayerCopy.commentInputPlaceholder
     }
 
-    private var commentExpandButton: some View {
+    private var canSendComment: Bool {
+        !commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var sendButton: some View {
         Button {
-            withAnimation(BtbMotion.snappy) {
-                isCommentsExpanded = true
-            }
+            sendComment()
         } label: {
-            HStack(spacing: 5) {
-                Text("展开更多评论")
-                    .font(.system(size: 15, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+            ZStack {
+                Circle()
+                    .fill(canSendComment ? Bili.pink : Bili.pink.opacity(0.3))
+                    .frame(width: 32, height: 32)
+                if model.isPostingComment {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
-            .foregroundStyle(Bili.ink(scheme))
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(
-                Bili.canvasAlt(scheme),
-                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-            )
         }
         .buttonStyle(.plain)
+        .disabled(!canSendComment || model.isPostingComment)
+        .accessibilityLabel(PlayerCopy.commentSend)
     }
 
-    private var commentCollapseButton: some View {
-        Button {
-            withAnimation(BtbMotion.snappy) {
-                isCommentsExpanded = false
+    private func sendComment() {
+        let text = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task {
+            let sent = await model.postComment(text, replyTo: replyTarget)
+            if sent {
+                commentText = ""
+                replyTarget = nil
+                isCommentFieldFocused = false
             }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 10, weight: .semibold))
-                Text("收起评论")
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .foregroundStyle(Bili.ink2(scheme))
-            .frame(maxWidth: .infinity)
-            .frame(height: 40)
-            .background(
-                Bili.canvasAlt(scheme),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var commentFooter: some View {
-        InfiniteScrollFooter(
-            isLoading: model.isLoadingComments,
-            hasMore: model.comments.count < model.commentTotal,
-            failed: model.commentsError != nil
-        ) {
-            Task { await model.loadMoreComments() }
         }
     }
-
     // MARK: - 相关推荐
 
     private var relatedSection: some View {
@@ -688,50 +945,193 @@ struct MobilePlayerView: View {
 
 private struct MobileCommentRow: View {
     let comment: VideoComment
+    /// 未登录时列表只读：赞 / 回复 / 更多 全部禁用。
+    var isEnabled: Bool = true
+    var onLike: (() -> Void)?
+    var onReply: (() -> Void)?
+
+    @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @State private var isExpanded = false
+
+    /// 举报理由（与 Mac 端同一套 reason code）。
+    private let reportReasons: [(title: String, reason: Int)] = [
+        ("垃圾广告", 1),
+        ("色情低俗", 2),
+        ("人身攻击", 3),
+        ("引战", 4),
+        ("其他", 7),
+    ]
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             AvatarView(url: comment.avatarURL, size: 32)
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(comment.author)
                         .font(.system(size: 13))
                         .foregroundStyle(Bili.ink2(scheme))
                         .lineLimit(1)
                     Text(comment.timeText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Bili.ink3(scheme))
-                }
-
-                Text(comment.message)
-                    .font(.system(size: 14))
-                    .lineSpacing(4)
-                    .foregroundStyle(Bili.ink(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let reply = comment.replies.first {
-                    HStack(alignment: .top, spacing: 4) {
-                        Text(reply.author + "：")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Bili.ink2(scheme))
-                        Text(reply.message)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Bili.ink2(scheme))
-                            .lineLimit(2)
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Bili.canvasAlt(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
-                if comment.likeCount > 0 {
-                    Label(MobileFormat.count(comment.likeCount), systemImage: "hand.thumbsup")
                         .font(.system(size: 12))
                         .foregroundStyle(Bili.ink3(scheme))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+
+                message
+
+                if !comment.replies.isEmpty {
+                    replyPreview
+                        .padding(.top, 8)
+                }
+
+                footer
+                    .padding(.top, 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(comment.author)，\(comment.message)，点赞 \(comment.likeCount)")
+    }
+
+    // MARK: - 正文（两行截断 + 展开全文）
+
+    private var message: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(comment.message)
+                .font(.system(size: 14))
+                .lineSpacing(6)
+                .foregroundStyle(Bili.ink(scheme))
+                .lineLimit(isExpanded ? nil : 2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if canExpand {
+                Button {
+                    withAnimation(BtbMotion.snappy) { isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(isExpanded ? PlayerCopy.commentCollapse : PlayerCopy.commentExpand)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Bili.ink3(scheme))
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Bili.ink3(scheme))
+                    }
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? PlayerCopy.commentCollapse : PlayerCopy.commentExpand)
+            }
+        }
+    }
+
+    /// 正文很长（超过两行）时才给「展开全文」。
+    private var canExpand: Bool {
+        comment.message.count > 40
+    }
+
+    // MARK: - 楼中楼预览（最多 2 条）
+
+    private var replyPreview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(comment.replies.prefix(2))) { reply in
+                HStack(alignment: .top, spacing: 6) {
+                    AvatarView(url: reply.avatarURL, size: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(reply.author)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Bili.ink2(scheme))
+                            .lineLimit(1)
+                        Text(reply.message)
+                            .font(.system(size: 13))
+                            .lineSpacing(6)
+                            .foregroundStyle(Bili.ink2(scheme))
+                            .lineLimit(1)
+                    }
                 }
             }
+
+            if comment.replyCount > comment.replies.count {
+                Button {
+                    onReply?()
+                } label: {
+                    Text(PlayerCopy.commentRepliesAll(comment.replyCount))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Bili.ink3(scheme))
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!isEnabled)
+                .accessibilityLabel(PlayerCopy.commentRepliesAll(comment.replyCount))
+            }
+        }
+        .padding(.leading, 32)
+    }
+
+    // MARK: - 赞 / 回复
+
+    private var footer: some View {
+        HStack(spacing: 16) {
+            Button {
+                onReply?()
+            } label: {
+                Text(PlayerCopy.commentReply)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .frame(minWidth: 44, minHeight: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
+            .opacity(isEnabled ? 1 : 0.35)
+            .accessibilityLabel(PlayerCopy.commentReply)
+
+            Spacer(minLength: 0)
+
+            Button {
+                onLike?()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: comment.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.system(size: 14))
+                    Text(MobileFormat.count(comment.likeCount))
+                        .font(.system(size: 12))
+                }
+                .foregroundStyle(comment.isLiked ? Bili.pink : Bili.ink3(scheme))
+                .frame(minWidth: 44, minHeight: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
+            .opacity(isEnabled ? 1 : 0.35)
+            .accessibilityLabel("点赞")
+            .accessibilityValue("\(comment.likeCount)")
+
+            Menu {
+                Button {
+                    UIPasteboard.general.string = comment.message
+                } label: {
+                    Label("复制评论", systemImage: "doc.on.doc")
+                }
+                ForEach(reportReasons, id: \.reason) { item in
+                    Button("举报 · \(item.title)") {
+                        Task { await model.reportComment(comment, reason: item.reason) }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Bili.ink3(scheme))
+                    .frame(width: 44, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!isEnabled)
+            .opacity(isEnabled ? 1 : 0.35)
+            .accessibilityLabel(PlayerCopy.commentMore)
         }
     }
 }
@@ -825,11 +1225,15 @@ struct MobileVideoPlayer: View {
     var thumbnails: VideoThumbnails?
     /// Landscape: the canvas takes the whole screen instead of its 16:9 slot.
     var fillsScreen = false
+    /// D1: 画面填充（填充 / 适应），页面持有，弹层里也能切。
+    @Binding var isFill: Bool
     /// How far the page has been pulled down toward closing.
     @Binding var dismissOffset: CGFloat
     var onDismiss: () -> Void
     /// Set by the player page so the settings sheet can open the cast sheet.
     var onCast: (() -> Void)? = nil
+    /// 分享 · 更多弹层（控制层的「更多」与操作栏的「分享」共用一个 sheet）。
+    var onOpenShareSheet: (() -> Void)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(MobileRouter.self) private var router
@@ -839,9 +1243,11 @@ struct MobileVideoPlayer: View {
             playback: playback,
             isFullscreen: fillsScreen,
             thumbnails: thumbnails,
+            isFill: $isFill,
             dismissOffset: $dismissOffset,
             onDismiss: onDismiss,
-            onCast: onCast
+            onCast: onCast,
+            onOpenShareSheet: onOpenShareSheet
         ) {
             toggleFullscreen()
         }
@@ -890,19 +1296,22 @@ struct MobilePlayerCanvas: View {
     /// D2: scrub-bar frames; the preview draws inside the canvas so it stays
     /// above the video's own layer.
     var thumbnails: VideoThumbnails?
+    /// D1: pinch switches the video between fit (letterboxed) and fill (cropped).
+    @Binding var isFill: Bool
     @Binding var dismissOffset: CGFloat
     var onDismiss: () -> Void
     var onCast: (() -> Void)? = nil
+    /// 分享 · 更多弹层。
+    var onOpenShareSheet: (() -> Void)? = nil
     var onToggleFullscreen: () -> Void
 
     @Environment(AppModel.self) private var model
     @State private var showControls = true
     @State private var stepFeedbackVisible = false
-    /// D1: pinch switches the video between fit (letterboxed) and fill (cropped).
-    @State private var isFill = false
     @State private var hideControlsTask: Task<Void, Never>?
-    @State private var isSettingsPresented = false
     @State private var isComposerPresented = false
+    /// 视频区的等待状态机（设计规格 §2 / §4）。
+    @State private var wait = MobileWaitMachine()
 
     var body: some View {
         ZStack {
@@ -989,34 +1398,18 @@ struct MobilePlayerCanvas: View {
                 .allowsHitTesting(false)
             }
 
-            if playback.isLoading {
+            // 视频区的三段式等待态（设计规格 §2 / §4）：
+            // 0–400ms 不显示 → 400ms–超时 转圈 → 超时（或出错）切视频区失败态。
+            if wait.phase == .skeleton {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
             }
 
-            if let errorMessage = playback.errorMessage {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 26, weight: .light))
-                        .foregroundStyle(.orange)
-                    Text(errorMessage)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                    Button {
-                        Task { await playback.retry() }
-                    } label: {
-                        Text("重试")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .frame(height: 34)
-                            .background(AppTheme.brand, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+            if wait.phase == .failed {
+                // 黑底 + 白色失败态；不自动重试，等用户点「重试」。
+                MobileVideoFailureState { retryVideo() }
+                    .padding(.horizontal, 24)
             }
 
             if let next = playback.nextVideo, let countdown = playback.autoplayCountdown {
@@ -1032,6 +1425,11 @@ struct MobilePlayerCanvas: View {
             }
         }
         .clipped()
+        .mobileWait(
+            pending: playback.isLoading,
+            failed: playback.errorMessage != nil,
+            machine: wait
+        )
         .onChange(of: playback.isReady) { _, ready in
             guard ready else { return }
             showControls = true
@@ -1043,9 +1441,6 @@ struct MobilePlayerCanvas: View {
         .onDisappear {
             hideControlsTask?.cancel()
             hideControlsTask = nil
-        }
-        .sheet(isPresented: $isSettingsPresented) {
-            MobilePlaybackSettingsSheet(playback: playback, onCast: onCast)
         }
         .sheet(isPresented: $isComposerPresented) {
             MobileDanmakuComposer(playback: playback)
@@ -1061,17 +1456,22 @@ struct MobilePlayerCanvas: View {
             isFullscreen: isFullscreen,
             onDismiss: onDismiss,
             onToggleFullscreen: onToggleFullscreen,
-            onOpenSettings: {
-                isSettingsPresented = true
+            onOpenShareSheet: {
                 showControls = true
                 hideControlsTask?.cancel()
+                onOpenShareSheet?()
             },
-            onCast: onCast,
-            onToggleFill: {
-                withAnimation(BtbMotion.snappy) { isFill.toggle() }
-                showControls = true
-            }
+            onCast: onCast
         )
+    }
+
+    /// 视频区「重试」：立刻回到转圈态，并重新解析一次。
+    ///
+    /// 界面超时阈值（`MobileWaitState.timeout`）≥ 内核单请求超时，所以能走到失败态
+    /// 时上一次请求已经结束，不会叠一个请求；视频不自动重试，只等用户点。
+    private func retryVideo() {
+        wait.retry()
+        Task { await playback.retry() }
     }
 
     /// The picture is on a TV: the phone shows the remote instead.
@@ -1176,7 +1576,7 @@ struct MobilePlayerCanvas: View {
 
     private func scheduleControlsHide() {
         hideControlsTask?.cancel()
-        guard playback.isPlaying, !playback.isScrubbing, !isSettingsPresented, !isComposerPresented else {
+        guard playback.isPlaying, !playback.isScrubbing, !isComposerPresented else {
             showControls = true
             return
         }
@@ -1214,174 +1614,6 @@ extension UIApplication {
             top = presented
         }
         return top
-    }
-}
-
-private struct MobilePlaybackSettingsSheet: View {
-    let playback: MobilePlaybackController
-    var onCast: (() -> Void)? = nil
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
-
-    private let rates: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
-
-    var body: some View {
-        @Bindable var playback = playback
-
-        NavigationStack {
-            Form {
-                Section("清晰度") {
-                    if let localLabel = playback.localQualityLabel {
-                        HStack {
-                            Text(localLabel)
-                                .foregroundStyle(AppTheme.text(scheme))
-                            Spacer()
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(AppTheme.brand)
-                        }
-                    } else if playback.qualities.isEmpty {
-                        Text("暂无可用清晰度")
-                            .foregroundStyle(AppTheme.secondary(scheme))
-                    } else {
-                        ForEach(playback.qualities) { quality in
-                            Button {
-                                Task { await playback.switchQuality(quality) }
-                            } label: {
-                                HStack {
-                                    Text(quality.displayLabel)
-                                        .foregroundStyle(AppTheme.text(scheme))
-                                    Spacer()
-                                    if playback.selectedQuality?.id == quality.id {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(AppTheme.brand)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Section("播放") {
-                    Menu {
-                        ForEach(rates, id: \.self) { rate in
-                            Button {
-                                playback.setRate(rate)
-                            } label: {
-                                if abs(playback.playbackRate - rate) < 0.001 {
-                                    Label(rateText(rate), systemImage: "checkmark")
-                                } else {
-                                    Text(rateText(rate))
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Text("倍速")
-                                .foregroundStyle(AppTheme.text(scheme))
-                            Spacer()
-                            Text(rateText(playback.playbackRate))
-                                .foregroundStyle(AppTheme.secondary(scheme))
-                        }
-                    }
-
-                    Toggle("自动连播", isOn: $playback.autoplayNext)
-                }
-
-                Section("字幕") {
-                    Button {
-                        Task { await playback.loadSubtitle(nil) }
-                    } label: {
-                        HStack {
-                            Text("关闭字幕")
-                                .foregroundStyle(AppTheme.text(scheme))
-                            Spacer()
-                            if playback.selectedSubtitle == nil {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(AppTheme.brand)
-                            }
-                        }
-                    }
-
-                    ForEach(playback.subtitles) { subtitle in
-                        Button {
-                            Task { await playback.loadSubtitle(subtitle) }
-                        } label: {
-                            HStack {
-                                Text(subtitle.displayLabel)
-                                    .foregroundStyle(AppTheme.text(scheme))
-                                Spacer()
-                                if playback.selectedSubtitle?.id == subtitle.id {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(AppTheme.brand)
-                                }
-                            }
-                        }
-                    }
-                }
-
-
-                Section("弹幕") {
-                    Toggle("显示弹幕", isOn: $playback.danmakuEnabled)
-
-                    sliderRow(
-                        title: "不透明度",
-                        value: $playback.danmakuOpacity,
-                        range: 0.2...1.0,
-                        text: "\(Int((playback.danmakuOpacity * 100).rounded()))%"
-                    )
-                    sliderRow(
-                        title: "滚动速度",
-                        value: $playback.danmakuSpeed,
-                        range: 0.5...2.0,
-                        text: String(format: "%.1fx", playback.danmakuSpeed)
-                    )
-                    sliderRow(
-                        title: "字号",
-                        value: $playback.danmakuFontScale,
-                        range: 0.6...1.6,
-                        text: "\(Int((playback.danmakuFontScale * 100).rounded()))%"
-                    )
-
-                    TextField("屏蔽词，用逗号分隔", text: $playback.danmakuBlockWords)
-                }
-            }
-            .navigationTitle("播放设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func sliderRow(
-        title: String,
-        value: Binding<Double>,
-        range: ClosedRange<Double>,
-        text: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .foregroundStyle(AppTheme.text(scheme))
-                Spacer()
-                Text(text)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(AppTheme.secondary(scheme))
-            }
-            Slider(value: value, in: range)
-                .tint(AppTheme.brand)
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func rateText(_ rate: Double) -> String {
-        if abs(rate - rate.rounded()) < 0.001 {
-            return "\(Int(rate))x"
-        }
-        return String(format: "%.2gx", rate)
     }
 }
 

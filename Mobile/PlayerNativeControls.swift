@@ -16,7 +16,8 @@ struct PlayerNativeControls: View {
     var pictureAspect: CGFloat = 16.0 / 9.0
     var onDismiss: () -> Void
     var onToggleFullscreen: () -> Void
-    var onOpenSettings: () -> Void
+    /// 分享 · 更多弹层：控制层的「更多」(⋯) 与底部齿轮都调起它。
+    var onOpenShareSheet: () -> Void
     var onCast: (() -> Void)?
     var onToggleFill: (() -> Void)?
 
@@ -196,27 +197,10 @@ struct PlayerNativeControls: View {
         }
     }
 
+    /// 「更多」(⋯)：与信息区操作栏的「分享」是同一个 sheet（规格 §3）。
     private var moreMenu: some View {
-        Menu {
-            Button {
-                onOpenSettings()
-            } label: {
-                Label("播放设置", systemImage: "gearshape")
-            }
-            if hasSubtitles {
-                Button {
-                    toggleSubtitles()
-                } label: {
-                    Label(subtitlesOn ? "关闭字幕" : "开启字幕", systemImage: "captions.bubble")
-                }
-            }
-            if let onToggleFill {
-                Button {
-                    onToggleFill()
-                } label: {
-                    Label("切换画面填充", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-            }
+        Button {
+            onOpenShareSheet()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 20, weight: .medium))
@@ -225,7 +209,9 @@ struct PlayerNativeControls: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("更多")
+        .accessibilityHint("打开分享与更多")
     }
 
     // MARK: - Centre
@@ -264,7 +250,7 @@ struct PlayerNativeControls: View {
 
                 rateMenu
 
-                Button(action: onOpenSettings) {
+                Button(action: onOpenShareSheet) {
                     Image(systemName: "gearshape")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(iconColor)

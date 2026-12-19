@@ -15,7 +15,11 @@ extension AppModel {
     /// How long a ping may take before the core counts as gone, and how long
     /// the first ping after a restart may take (the Go service reopens its
     /// state and its gateway).
-    private static let corePingTimeout: Double = 5
+    ///
+    /// The app must never cut a core call short before the core's own
+    /// request timeout (10s): a slow-but-alive core would be declared dead
+    /// while it is still working.
+    private static let corePingTimeout: Double = 10
     private static let coreRecoveryPingTimeout: Double = 12
 
     var isRecoveringCore: Bool { coreRecoveryTask != nil }

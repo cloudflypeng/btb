@@ -16,6 +16,11 @@ struct MobileRankingView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showMore = false
+    /// 等待状态机：0–400ms 不显示 → 400ms–超时 骨架 → 超时 切失败态（设计规格 §2）。
+    @State private var wait = MobileWaitMachine()
+    /// 自己发起的加载：换请求时作废上一次（取消任务 + 序号丢弃过期结果）。
+    @State private var loadTask: Task<Void, Never>?
+    @State private var loadID = UUID()
 
     enum RankingCategory: Hashable {
         case hot
@@ -40,8 +45,13 @@ struct MobileRankingView: View {
         .toolbar(.hidden, for: .navigationBar)
         .hidesMobileTabBar()
         .task(id: partition?.rid ?? 0) {
-            await load()
+            startLoad()
         }
+        .onDisappear {
+            loadTask?.cancel()
+        }
+        .mobileWait(pending: isLoading && videos.isEmpty, failed: errorMessage != nil, machine: wait)
+        .mobileOfflineBanner()
         .navigationDestination(isPresented: $showMore) {
             MobileWeeklyView()
         }
@@ -82,7 +92,7 @@ struct MobileRankingView: View {
     private var content: some View {
         if LandingDebug.forceError {
             MobileLandingErrorView {
-                Task { await load() }
+                retry()
             }
         } else if LandingDebug.forceEmpty {
             MobileLandingStateView(
@@ -97,20 +107,39 @@ struct MobileRankingView: View {
                 subtitle: LandingCopy.rankingEmptyAction
             )
             .padding(.top, 40)
-        } else if isLoading && videos.isEmpty {
-            skeleton
-        } else if let errorMessage, videos.isEmpty {
-            MobileLandingErrorView {
-                Task { await load() }
-            }
-        } else if videos.isEmpty {
-            MobileLandingStateView(
-                icon: "chart.bar.xaxis",
-                title: LandingCopy.rankingEmptyTitle,
-                subtitle: LandingCopy.rankingEmptyAction
-            )
         } else {
-            list
+            switch wait.phase {
+            case .failed:
+                if videos.isEmpty {
+                    // 失败态下仍可下拉重试。
+                    ScrollView {
+                        MobileFailureState { retry() }
+                            .padding(.top, 120)
+                    }
+                    .scrollIndicators(.hidden)
+                    .refreshable { startLoad() }
+                } else {
+                    // 已经有旧数据：失败只是一条轻提示，不清空列表。
+                    VStack(spacing: 0) {
+                        MobileFailureBanner { retry() }
+                        list
+                    }
+                }
+            case .skeleton:
+                skeleton
+            case .waiting:
+                Color.clear.frame(height: 40)
+            case .idle:
+                if videos.isEmpty {
+                    MobileLandingStateView(
+                        icon: "chart.bar.xaxis",
+                        title: LandingCopy.rankingEmptyTitle,
+                        subtitle: LandingCopy.rankingEmptyAction
+                    )
+                } else {
+                    list
+                }
+            }
         }
     }
 
@@ -149,7 +178,7 @@ struct MobileRankingView: View {
         }
         .scrollIndicators(.hidden)
         .refreshable {
-            await load()
+            startLoad()
         }
     }
 
@@ -160,7 +189,7 @@ struct MobileRankingView: View {
         MobileVideoLink(video: video) {
             HStack(alignment: .center, spacing: 8) {
                 rankBadge(rank)
-                RemoteImage(url: video.coverURL)
+                MobileCoverImage(url: video.coverURL)
                     .frame(width: 160, height: 90)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
@@ -193,7 +222,7 @@ struct MobileRankingView: View {
     private func normalRow(video: VideoItem) -> some View {
         MobileVideoLink(video: video) {
             HStack(alignment: .top, spacing: 10) {
-                RemoteImage(url: video.coverURL)
+                MobileCoverImage(url: video.coverURL)
                     .frame(width: 104, height: 59)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
@@ -268,18 +297,35 @@ struct MobileRankingView: View {
 
     // MARK: 加载
 
-    private func load() async {
+    /// 发起一次加载：作废上一次请求（取消任务），再用新的序号发一次。
+    private func startLoad() {
+        loadTask?.cancel()
+        let id = UUID()
+        loadID = id
+        loadTask = Task { await load(id: id) }
+    }
+
+    /// 「重试」：立刻回到骨架态，并取消还挂着的上一次请求。
+    private func retry() {
+        wait.retry()
+        startLoad()
+    }
+
+    private func load(id: UUID) async {
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if loadID == id { isLoading = false } }
         do {
             let items = try await LandingAPI.rankingVideos(
                 core: model.core,
                 rid: partition?.rid ?? 0
             )
+            // 过期结果直接丢掉（新的请求说了算）。
+            guard loadID == id else { return }
             videos = items
             visibleCount = 13
         } catch {
+            guard loadID == id else { return }
             videos = []
             errorMessage = LandingCopy.errorTitle
         }

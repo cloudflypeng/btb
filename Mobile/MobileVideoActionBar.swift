@@ -6,6 +6,8 @@ struct MobileVideoActionBar: View {
     let video: VideoItem
     let detail: VideoInfoData?
     let playback: MobilePlaybackController
+    /// 「分享」调起播放页的分享·更多弹层（规格 §3）；不给时回落到系统分享。
+    var onShare: (() -> Void)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
@@ -195,11 +197,19 @@ struct MobileVideoActionBar: View {
 
     // MARK: - Share
 
+    @ViewBuilder
     private var shareLink: some View {
-        ShareLink(item: video.pageURL) {
-            ActionCell(glyph: .share, label: "分享")
+        if let onShare {
+            Button(action: onShare) {
+                ActionCell(glyph: .share, label: "分享")
+            }
+            .buttonStyle(BtbPressableStyle(scale: 0.94, haptic: true))
+        } else {
+            ShareLink(item: video.pageURL) {
+                ActionCell(glyph: .share, label: "分享")
+            }
+            .buttonStyle(BtbPressableStyle(scale: 0.94, haptic: true))
         }
-        .buttonStyle(BtbPressableStyle(scale: 0.94, haptic: true))
     }
 }
 

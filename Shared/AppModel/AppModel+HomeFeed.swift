@@ -45,34 +45,34 @@ extension AppModel {
         }
     }
 
+    /// One pagination event, one request. The recommend endpoint overlaps
+    /// pages heavily, so asking for three pages at once only burned three
+    /// round trips to show a couple of new cards.
     func loadRecommendMore(request: UUID) async {
-        var freshIndex = homePager.nextPage
-        for _ in 0..<3 {
-            do {
-                let items = try await fetchRecommend(freshIndex: freshIndex)
-                guard homeRequest == request else { return }
-                freshIndex += 1
-                homePager.nextPage = freshIndex
-                if items.isEmpty {
-                    homePager.stop()
-                    return
-                }
-                let added = appendUnique(items, to: &videos)
-                if added > 0 {
-                    homePager.hasMore = true
-                    return
-                }
-            } catch {
-                guard homeRequest == request else { return }
-                homePager.failed = true
+        let freshIndex = homePager.nextPage
+        do {
+            let items = try await fetchRecommend(freshIndex: freshIndex)
+            guard homeRequest == request else { return }
+            homePager.nextPage = freshIndex + 1
+            if items.isEmpty {
+                homePager.stop()
                 return
             }
+            let added = appendUnique(items, to: &videos)
+            if added == 0 {
+                // The page held nothing new; the feed has run out.
+                homePager.stop()
+                return
+            }
+            homePager.hasMore = true
+        } catch {
+            guard homeRequest == request else { return }
+            homePager.failed = true
         }
-        homePager.stop()
     }
 
     func fetchRecommend(freshIndex: Int) async throws -> [VideoItem] {
-        let value = try await core.call("video.recommend", params: [
+        let value = try await core.coalescedCall("video.recommend", params: [
             "ps": .number(Double(feedPageSize)),
             "desktop": .bool(true),
             "fresh_idx": .number(Double(freshIndex)),
@@ -93,7 +93,7 @@ extension AppModel {
         }
 
         do {
-            let value = try await core.call("video.rank", params: [
+            let value = try await core.coalescedCall("video.rank", params: [
                 "rid": .number(0),
                 "type": .string("all"),
             ])
@@ -161,7 +161,7 @@ extension AppModel {
     }
 
     func fetchHotVideos(page: Int) async throws -> [VideoItem] {
-        let value = try await core.call("video.hot", params: [
+        let value = try await core.coalescedCall("video.hot", params: [
             "pn": .number(Double(page)),
             "ps": .number(Double(feedPageSize)),
         ])
@@ -219,6 +219,35 @@ extension AppModel {
         } catch {
             guard homeRequest == request else { return }
             homePager.failed = true
+        }
+    }
+
+    /// Voids the feed requests that a new home load supersedes.
+    ///
+    /// A retry must not build on the attempt that is still running: the old
+    /// request is dropped (its late result can no longer land on the feed)
+    /// and the new one starts on its own instead of joining it.
+    func invalidateHomeFeedRequests() async {
+        switch homeTab {
+        case .recommend:
+            await core.invalidateCoalescedCalls(method: "video.recommend")
+        case .hot:
+            await core.invalidateCoalescedCalls(method: "video.hot")
+        case .ranking:
+            await core.invalidateCoalescedCalls(method: "video.rank")
+        case .categories:
+            if homeFilter == .hot {
+                await core.invalidateCoalescedCalls(method: "video.hot")
+            } else if let query = homeFilter.query {
+                await core.invalidateCoalescedCall("search.type", params: [
+                    "keyword": .string(query),
+                    "search_type": .string("video"),
+                    "page": .number(1),
+                    "page_size": .number(Double(feedPageSize)),
+                ])
+            } else {
+                await core.invalidateCoalescedCalls(method: "video.recommend")
+            }
         }
     }
 

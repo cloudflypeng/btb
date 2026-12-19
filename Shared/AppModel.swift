@@ -563,28 +563,47 @@ final class AppModel {
         coreState = .starting
         errorMessage = nil
         // A5: render the last feed immediately; the network refresh replaces it.
+        // The cache is read off the main actor, and its timestamp says how
+        // old it is: an old (or pre-timestamp) cache is shown but marked stale.
         if videos.isEmpty, homeTab == .recommend {
-            let cached = FeedCache.load()
-            if !cached.isEmpty {
-                videos = cached
+            if let cached = await FeedCache.loadEntry(), !cached.items.isEmpty {
+                videos = cached.items
                 homePager.hasMore = false
-                Perf.milestone("launch.firstFeed", "source=cache count=\(cached.count)")
+                Perf.milestone(
+                    "launch.firstFeed",
+                    "source=cache count=\(cached.items.count) stale=\(FeedCache.isStale(cached))"
+                )
             }
         }
 
         do {
             try await core.start()
             eventHub.start()
-            await eventHub.refreshCapabilities()
-            _ = try await core.call("core.ping")
-            coreState = .ready
-            await loadHome()
-            await refreshAccount()
-            await loadMessageUnread()
-            startDownloadEventStream()
-            await loadDownloads(force: true)
-            await applyDownloadConfig()
+            // Arm the watchdog right away: from here on a core that stops
+            // answering is recovered without waiting for the first tick.
             startCoreWatchdog()
+            await eventHub.refreshCapabilities()
+            // The core is up, so the app is usable from here on. The ping is a
+            // health probe, not a gate on the critical path: it runs next to
+            // the rest of the launch and only reports a problem if it fails.
+            coreState = .ready
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    _ = try await self.core.call("core.ping")
+                } catch {
+                    await self.recoverCore(reason: "startup")
+                }
+            }
+            // The first feed is what the user waits for, so it goes out first;
+            // the remaining launch work runs next to it instead of after it.
+            async let home: Void = loadHome()
+            async let account: Void = refreshAccount()
+            async let unread: Void = loadMessageUnread()
+            startDownloadEventStream()
+            async let downloads: Void = loadDownloads(force: true)
+            async let downloadConfig: Void = applyDownloadConfig()
+            _ = await (home, account, unread, downloads, downloadConfig)
 #if DEBUG
             if let raw = ProcessInfo.processInfo.environment["BTB_SECTION"],
                let section = SidebarSection(rawValue: raw) {
@@ -696,6 +715,9 @@ final class AppModel {
         let request = UUID()
         homeRequest = request
         homePager.reset()
+        // This load supersedes whatever feed request is still running: drop
+        // it so its late result cannot land on the new feed.
+        await invalidateHomeFeedRequests()
         switch homeTab {
         case .recommend:
             await loadRecommend(request: request, freshIndex: 0)

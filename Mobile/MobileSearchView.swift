@@ -12,6 +12,8 @@ struct MobileSearchView: View {
 
     @State private var segment: SearchSegment = .all
     @State private var showClearConfirm = false
+    /// 等待状态机：0–400ms 不显示 → 400ms–超时 骨架 → 超时 切失败态（设计规格 §2）。
+    @State private var wait = MobileWaitMachine()
 
     enum SearchSegment: String, Hashable, CaseIterable {
         case all
@@ -54,6 +56,12 @@ struct MobileSearchView: View {
         .task {
             await model.loadSearchHotWords()
         }
+        .mobileWait(
+            pending: model.isSearching && currentResultsEmpty,
+            failed: model.searchError != nil,
+            machine: wait
+        )
+        .mobileOfflineBanner()
         .confirmationDialog(
             LandingCopy.clearHistoryConfirm,
             isPresented: $showClearConfirm,
@@ -291,13 +299,33 @@ struct MobileSearchView: View {
                     title: LandingCopy.searchEmptyTitle(keyword: model.activeSearchKeyword.isEmpty ? "关键词" : model.activeSearchKeyword),
                     subtitle: LandingCopy.searchEmptyAction
                 )
-            } else if let error = model.searchError, currentResultsEmpty {
-                MobileLandingErrorView(message: LandingCopy.errorTitle) {
-                    Task { await model.search() }
+            } else {
+                searchResultBody
+            }
+        }
+    }
+
+    /// 搜索结果的三段式等待态（设计规格 §2 / §3）。
+    @ViewBuilder
+    private var searchResultBody: some View {
+        switch wait.phase {
+        case .failed:
+            if currentResultsEmpty {
+                MobileFailureState { retrySearch() }
+                    .padding(.top, 120)
+            } else {
+                // 已经有旧结果：失败只是一条轻提示，不清空列表。
+                VStack(spacing: 0) {
+                    MobileFailureBanner { retrySearch() }
+                    resultList
                 }
-            } else if model.isSearching && currentResultsEmpty {
-                resultSkeleton
-            } else if currentResultsEmpty {
+            }
+        case .skeleton:
+            resultSkeleton
+        case .waiting:
+            Color.clear.frame(height: 40)
+        case .idle:
+            if currentResultsEmpty {
                 MobileLandingStateView(
                     icon: "magnifyingglass",
                     title: LandingCopy.searchEmptyTitle(keyword: model.activeSearchKeyword),
@@ -307,6 +335,13 @@ struct MobileSearchView: View {
                 resultList
             }
         }
+    }
+
+    /// 「重试」：立刻回到骨架态；`model.search()` 会取消上一次搜索请求并用新的
+    /// 请求序号覆盖旧结果（不会叠请求）。
+    private func retrySearch() {
+        wait.retry()
+        Task { await model.search() }
     }
 
     private var currentResultsEmpty: Bool {
@@ -440,7 +475,7 @@ private struct MobileSearchMediaRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            RemoteImage(url: media.coverURL)
+            MobileCoverImage(url: media.coverURL)
                 .frame(width: 72, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 5) {

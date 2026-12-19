@@ -8,7 +8,8 @@ struct MobileHomeView: View {
     @Environment(MobileRouter.self) private var router
 
     @State private var showSearch = false
-    @State private var skeletonEligible = false
+    /// 等待状态机：0–400ms 不显示 → 400ms–超时 骨架 → >超时 切失败态（设计规格 §2）。
+    @State private var wait = MobileWaitMachine()
     @State private var scrollToTopToken = 0
 
     private let gridColumns = [
@@ -37,13 +38,12 @@ struct MobileHomeView: View {
         .navigationDestination(isPresented: $showSearch) {
             MobileSearchView()
         }
-        .task(id: firstLoad) {
-            skeletonEligible = false
-            guard firstLoad else { return }
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.15)) { skeletonEligible = true }
-        }
+        .mobileWait(
+            pending: firstLoad,
+            failed: model.errorMessage != nil,
+            machine: wait
+        )
+        .mobileOfflineBanner()
     }
 
     // MARK: 顶栏（§3，高 46）
@@ -159,23 +159,82 @@ struct MobileHomeView: View {
 
     @ViewBuilder
     private var content: some View {
-        if firstLoad {
-            if skeletonEligible {
-                BiliHomeSkeleton()
-                    .transition(.opacity)
-            } else {
-                Color.clear.frame(height: 480)
-            }
-        } else if model.videos.isEmpty, let error = model.errorMessage {
-            BiliHomeErrorState(message: MobileErrorBanner.userFacing(error)) {
-                Task { await model.loadHome() }
-            }
-        } else if model.videos.isEmpty {
-            emptyState
-        } else if currentTab == .hot {
-            hotList
+        if currentTab == .hot {
+            hotContent
         } else {
-            recommendFeed
+            recommendContent
+        }
+    }
+
+    /// 推荐流（设计规格 §3）：骨架 / 失败态 / 空态 / 内容都走同一套等待状态机。
+    @ViewBuilder
+    private var recommendContent: some View {
+        switch wait.phase {
+        case .failed:
+            if model.videos.isEmpty {
+                MobileFailureState { retryHome() }
+                    .padding(.top, 120)
+            } else {
+                // 已经有旧数据：失败提示只是一条轻提示，不清空列表。
+                VStack(spacing: 0) {
+                    MobileFailureBanner { retryHome() }
+                    recommendFeed
+                }
+            }
+        case .skeleton:
+            BiliHomeSkeleton()
+                .transition(.opacity)
+        case .waiting:
+            Color.clear.frame(height: 480)
+        case .idle:
+            if model.videos.isEmpty {
+                emptyState
+            } else {
+                recommendFeed
+            }
+        }
+    }
+
+    /// 「重试」：立刻回到骨架态；按钮本身禁用 1s 防连点。
+    private func retryHome() {
+        wait.retry()
+        Task { await model.loadHome() }
+    }
+
+    // MARK: 热门 tab（批次四 §2）
+
+    /// 热门榜：骨架 10 条 / 空态 / 错误态 / 榜单列表。
+    @ViewBuilder
+    private var hotContent: some View {
+        switch wait.phase {
+        case .failed:
+            if model.videos.isEmpty {
+                MobileFailureState { retryHome() }
+                    .padding(.top, 120)
+            } else {
+                VStack(spacing: 0) {
+                    MobileFailureBanner { retryHome() }
+                    hotList
+                }
+            }
+        case .skeleton:
+            MobileHotTabSkeleton()
+                .transition(.opacity)
+        case .waiting:
+            Color.clear.frame(height: 480)
+        case .idle:
+            if model.videos.isEmpty {
+                MobileHotTabStateView(
+                    icon: "flame",
+                    iconSize: 32,
+                    title: MobileHotTabCopy.emptyTitle,
+                    actionTitle: MobileHotTabCopy.emptyAction
+                ) {
+                    retryHome()
+                }
+            } else {
+                hotList
+            }
         }
     }
 
@@ -206,14 +265,22 @@ struct MobileHomeView: View {
         }
     }
 
+    /// 榜单式列表：前三名带序号徽章（粉/橙/蓝），四名以后普通行。
     private var hotList: some View {
         VStack(spacing: 0) {
-            ForEach(model.videos) { video in
-                BiliHotRow(video: video)
-                    .prefetchCovers(model.videos, after: video, lookahead: 4)
+            ForEach(Array(model.videos.enumerated()), id: \.element.id) { index, video in
+                Group {
+                    if index < 3 {
+                        MobileHotTabRow.top(rank: index + 1, video: video)
+                    } else {
+                        MobileHotTabRow.normal(video: video)
+                    }
+                }
+                .prefetchCovers(model.videos, after: video, lookahead: 4)
+
                 Bili.line(scheme)
                     .frame(height: 0.5)
-                    .padding(.leading, 158)
+                    .padding(.leading, 16)
             }
 
             InfiniteScrollFooter(
@@ -286,37 +353,6 @@ struct BiliSearchPill: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("搜索")
-    }
-}
-
-/// 首页错误态（§3.1）：wifi.exclamationmark 40 + 文案 + 粉底「重试」胶囊 88×32。
-/// 文案沿用冻结项「加载失败，请重试」。
-struct BiliHomeErrorState: View {
-    let message: String
-    let retry: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 40, weight: .regular))
-                .foregroundStyle(Bili.ink3(scheme))
-            Text(message)
-                .biliFont(.body)
-                .foregroundStyle(Bili.ink2(scheme))
-            Button(action: retry) {
-                Text("重试")
-                    .biliFont(.pill)
-                    .foregroundStyle(.white)
-                    .frame(width: 88, height: 32)
-                    .background(Bili.pink, in: Capsule())
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 160)
     }
 }
 
