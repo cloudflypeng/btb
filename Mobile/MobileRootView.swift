@@ -8,11 +8,6 @@ enum MobileTab: Hashable {
     case profile
 }
 
-struct MobileUPRoute: Hashable {
-    let mid: Int64
-    let name: String
-    let avatarURL: URL?
-}
 
 struct MobileRootView: View {
     @Environment(AppModel.self) private var model

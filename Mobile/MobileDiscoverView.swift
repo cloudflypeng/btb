@@ -1,14 +1,5 @@
 import SwiftUI
 
-enum MobileDiscoverRoute: String, Identifiable, Hashable {
-    case ranking
-    case weekly
-    case partitions
-    case articles
-    case topics
-
-    var id: String { rawValue }
-}
 
 /// 发现（规格 §5）：顶栏搜索圆条 → 分类条「发现」→ 两个入口卡（排行榜 / 每周必看）
 /// → 入口列表（专栏 / 话题 / 分区 / 直播 / 番剧）。

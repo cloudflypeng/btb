@@ -2,11 +2,6 @@ import AVKit
 import Combine
 import SwiftUI
 
-struct MobileAnimeRoute: Hashable, Identifiable {
-    let seasonID: Int64
-
-    var id: Int64 { seasonID }
-}
 
 struct MobileAnimeView: View {
     @Environment(AppModel.self) private var model

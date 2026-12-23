@@ -215,6 +215,11 @@ enum AppThemeUI {
         dark: UIColor.white.withAlphaComponent(0.10)
     )
     static let brandText = UIColor.dynamic(light: 0xD9002B, dark: 0xFF5C7A)
+    static let selected = UIColor.dynamic(light: 0x0F0F0F, dark: 0xFFFFFF)
+    static let selectedText = UIColor.dynamic(light: 0xFFFFFF, dark: 0x0F0F0F)
+    static let placeholder = UIColor.dynamic(light: 0x666666, dark: 0x9A9A9A)
+    static let surfaceHover = UIColor.dynamic(light: 0xE5E5E5, dark: 0x303030)
+    static let field = UIColor.dynamic(light: 0xFFFFFF, dark: 0x121212)
 }
 
 // MARK: - 小型布局工具

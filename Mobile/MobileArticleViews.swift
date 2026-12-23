@@ -2,11 +2,6 @@ import SwiftUI
 import UIKit
 import WebKit
 
-struct MobileArticleRoute: Hashable, Identifiable {
-    let articleID: Int64
-
-    var id: Int64 { articleID }
-}
 
 struct MobileArticleRankView: View {
     @Environment(AppModel.self) private var model
