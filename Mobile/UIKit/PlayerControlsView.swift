@@ -126,6 +126,14 @@ final class PlayerControlsView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// 控制层只在按钮、进度条、投屏控件上接触摸；空白处的点击交给下面的手势层
+    /// （单击收起控制层、双击播放/暂停、长按倍速），和 SwiftUI 版一致。
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, alpha > 0.01, !isHidden else { return nil }
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let side = sideInset
