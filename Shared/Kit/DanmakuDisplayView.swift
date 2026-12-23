@@ -183,7 +183,7 @@ final class DanmakuDisplayView: UIView {
 #endif
 }
 #elseif os(macOS)
-private final class DanmakuDisplayView: NSView {
+final class DanmakuDisplayView: NSView {
     private let renderer = DanmakuRenderer()
     private var link: CADisplayLink?
     private var player: AVPlayer?
