@@ -4,7 +4,6 @@ import AppKit
 import UIKit
 #endif
 import Observation
-import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case home

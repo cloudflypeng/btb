@@ -33,6 +33,9 @@ final class MobileRouter {
     var rootVideo: VideoItem?
     var path: [MobileSheetRoute] = []
 
+    /// UIKit 外壳接播放页的入口（临时：未转换的 SwiftUI 页面点卡片也走这里）。
+    static var onOpenVideo: ((VideoItem) -> Void)?
+
     func open(_ video: VideoItem) {
         // A floating window keeps its own stream running; opening a player
         // must not leave two videos playing at once.
@@ -40,6 +43,9 @@ final class MobileRouter {
         rootVideo = video
         path = []
         isPlayerPresented = true
+        if let onOpen = Self.onOpenVideo {
+            onOpen(video)
+        }
     }
 
     func play(_ video: VideoItem) {

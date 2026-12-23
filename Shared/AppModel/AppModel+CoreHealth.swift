@@ -2,7 +2,6 @@
 import UIKit
 #endif
 import Foundation
-import SwiftUI
 
 /// Keeps bbcore alive for the whole session.
 ///

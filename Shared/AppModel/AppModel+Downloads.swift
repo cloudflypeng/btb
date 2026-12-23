@@ -4,7 +4,6 @@ import AppKit
 import UIKit
 #endif
 import Foundation
-import SwiftUI
 
 extension AppModel {
     func downloadJob(for video: VideoItem) -> DownloadJob? {

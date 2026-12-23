@@ -165,7 +165,7 @@ struct MobileArticleView: View {
         Group {
             if let detail = model.articleDetail, detail.id == articleID {
                 MobileArticleWebView(
-                    html: ArticleHTMLBuilder.html(for: detail, scheme: scheme, compact: true)
+                    html: ArticleHTMLBuilder.html(for: detail, isDark: scheme == .dark, compact: true)
                 )
                 .id("\(detail.id)-\(scheme == .dark ? "dark" : "light")")
             } else if let error = model.articleError {
