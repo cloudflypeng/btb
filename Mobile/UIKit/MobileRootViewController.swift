@@ -210,7 +210,7 @@ final class MobileRootViewController: UIViewController {
         let badge = model.messageUnread?.total ?? 0
         if tabBar.badge != badge { tabBar.badge = badge }
 
-        // 底栏隐藏（legacy SwiftUI 推入页）
+        // 底栏隐藏（推入页盖住底栏时）
         if legacyTabBarHidden != router.tabBarHidden {
             legacyTabBarHidden = router.tabBarHidden
             updateTabBarVisibility()

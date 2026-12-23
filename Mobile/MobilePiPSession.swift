@@ -1,6 +1,6 @@
+import Foundation
 import AVFoundation
 import AVKit
-import SwiftUI
 import UIKit
 
 /// Keeps playback running in a system PiP window after the player page closes (B6).

@@ -1,5 +1,4 @@
 import AVFoundation
-import SwiftUI
 
 /// Keeps exactly one video stream playing.
 ///
@@ -64,27 +63,6 @@ final class MobilePlaybackFocus {
         btbDebugLog("focus: release \(String(describing: type(of: owner)))")
         #endif
         resumeSuspended()
-    }
-
-    /// Plain `AVPlayer` surfaces (live, anime): the only state to keep in
-    /// step is the view's own `isPlaying` flag.
-    func activate(player: AVPlayer, isPlaying: Binding<Bool>) {
-        activate(
-            player,
-            pause: {
-                // `.waitingToPlayAtSpecifiedRate` still counts as playing:
-                // pausing then is what keeps a buffering stream from starting
-                // under another one.
-                guard player.timeControlStatus != .paused else { return false }
-                player.pause()
-                isPlaying.wrappedValue = false
-                return true
-            },
-            resume: {
-                player.play()
-                isPlaying.wrappedValue = true
-            }
-        )
     }
 
     private func resumeSuspended() {

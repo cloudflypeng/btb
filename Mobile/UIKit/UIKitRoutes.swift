@@ -1,6 +1,6 @@
 import Foundation
 
-/// 二级页 / 弹层的路由参数（非 UI 类型，UIKit 与旧 SwiftUI 页共用）。
+/// 二级页 / 弹层的路由参数（非 UI 类型，UIKit 页面共用）。
 
 struct MobileUPRoute: Hashable {
     let mid: Int64

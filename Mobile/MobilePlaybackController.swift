@@ -1,6 +1,6 @@
+import Foundation
 import AVFoundation
 import AVKit
-import SwiftUI
 
 @MainActor
 @Observable

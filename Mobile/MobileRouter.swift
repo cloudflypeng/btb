@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+import Observation
 
 enum MobileSheetRoute: Hashable {
     case up(MobileUPRoute)
@@ -60,67 +61,5 @@ final class MobileRouter {
 
     func dismiss() {
         isPlayerPresented = false
-    }
-}
-
-struct MobileVideoLink<Label: View>: View {
-    let video: VideoItem
-    @ViewBuilder let label: () -> Label
-
-    @Environment(MobileRouter.self) private var router
-    @Environment(AppModel.self) private var model
-    @Environment(\.playerTransitionNamespace) private var transitionNamespace
-
-    var body: some View {
-        if #available(iOS 18.0, *), let transitionNamespace {
-            button.matchedTransitionSource(id: video.bvid, in: transitionNamespace)
-        } else {
-            button
-        }
-    }
-
-    private var button: some View {
-        Button {
-            if router.isPlayerPresented {
-                router.play(video)
-            } else {
-                router.open(video)
-            }
-        } label: {
-            label()
-        }
-        // B1: start resolve + stream on touch-down, so the player opens warm.
-        .buttonStyle(BtbPressableStyle(onPressDown: { model.prefetchPlayback(video) }))
-        // C3: long press shows a muted clip plus the quick actions.
-        .videoContextMenu(video, model: model)
-    }
-}
-
-/// Namespace for the card → player zoom transition (C1), injected at the root
-/// so every card can be a transition source.
-private struct PlayerTransitionNamespaceKey: EnvironmentKey {
-    static let defaultValue: Namespace.ID? = nil
-}
-
-extension EnvironmentValues {
-    var playerTransitionNamespace: Namespace.ID? {
-        get { self[PlayerTransitionNamespaceKey.self] }
-        set { self[PlayerTransitionNamespaceKey.self] = newValue }
-    }
-}
-
-/// Zooms the player sheet out of the card that opened it (iOS 18+). On iOS 17
-/// the sheet keeps its default slide, since there is no zoom presentation.
-struct PlayerZoomTransition: ViewModifier {
-    let bvid: String?
-    let namespace: Namespace.ID
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *), let bvid {
-            content.navigationTransition(.zoom(sourceID: bvid, in: namespace))
-        } else {
-            content
-        }
     }
 }

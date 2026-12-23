@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// 批次三的落地页数据接口：直接走 `AppModel` 的 core transport，
 /// 不改动共享的 AppModel（`core` 在同一 target 内可见）。
