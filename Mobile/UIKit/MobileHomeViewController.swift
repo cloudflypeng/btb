@@ -102,10 +102,13 @@ final class MobileHomeViewController: UIViewController {
         searchBar.searchBarStyle = .minimal
         searchBar.placeholder = "搜索视频、番剧或up主"
         searchBar.searchTextField.backgroundColor = .clear
+        searchBar.searchTextField.borderStyle = .none
         searchBar.searchTextField.textColor = .label
         searchBar.searchTextField.leftView?.tintColor = .secondaryLabel
         searchBar.isUserInteractionEnabled = false
         searchBar.backgroundImage = UIImage()
+        searchBar.setPositionAdjustment(UIOffset(horizontal: -12, vertical: 0), for: .search)
+        searchBar.searchTextPositionAdjustment = UIOffset(horizontal: 6, vertical: 0)
         searchContainer.addSubview(searchBar)
 
         NSLayoutConstraint.activate([

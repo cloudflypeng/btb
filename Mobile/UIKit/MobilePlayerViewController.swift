@@ -39,6 +39,7 @@ final class MobilePlayerViewController: UIViewController {
 
     // 控制层显隐
     private var controlsVisible = true
+    private var lastPlaying = false
     private var hideControlsTask: Task<Void, Never>?
     private var progressTimer: Timer?
 
@@ -218,32 +219,55 @@ final class MobilePlayerViewController: UIViewController {
         let row = UIView()
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let intro = tabButton("简介", selected: infoTab == .intro) { [weak self] in self?.selectTab(.intro) }
-        let commentsTitle = model.commentTotal > 0 ? "评论 \(MobileFormat.count(model.commentTotal))" : "评论"
-        let comments = tabButton(commentsTitle, selected: infoTab == .comments) { [weak self] in self?.selectTab(.comments) }
+        let intro = PlayerTabControl(
+            title: "简介",
+            count: nil,
+            titleColor: infoTab == .intro ? BiliUI.pink : AppleUI.label2,
+            countColor: BiliUI.pink,
+            selected: infoTab == .intro
+        )
+        intro.addAction(UIAction { [weak self] _ in self?.selectTab(.intro) }, for: .touchUpInside)
+        intro.accessibilityLabel = "简介"
 
+        let commentCount = model.commentTotal > 0 ? MobileFormat.count(model.commentTotal) : nil
+        let comments = PlayerTabControl(
+            title: "评论",
+            count: commentCount,
+            titleColor: infoTab == .comments ? BiliUI.pink : AppleUI.label2,
+            countColor: infoTab == .comments ? BiliUI.pink : AppleUI.label3,
+            selected: infoTab == .comments
+        )
+        comments.addAction(UIAction { [weak self] _ in self?.selectTab(.comments) }, for: .touchUpInside)
+        comments.accessibilityLabel = commentCount.map { "评论 \($0)" } ?? "评论"
+
+        // 弹幕开关：圆底 38 在 44 命中区里居中，右内缩 9 + (44-38)/2 = 12 到屏幕边。
         let danmaku = UIControl()
         danmaku.translatesAutoresizingMaskIntoConstraints = false
-        danmaku.backgroundColor = BiliUI.canvasAlt
-        danmaku.layer.cornerRadius = 19
         danmaku.addTarget(self, action: #selector(toggleDanmaku), for: .touchUpInside)
-        let glyph = PlayerGlyphView(kind: .danmaku, color: BiliUI.ink2, size: 20)
-        danmaku.addSubview(glyph)
+        let circle = UIView()
+        circle.translatesAutoresizingMaskIntoConstraints = false
+        circle.backgroundColor = AppleUI.cardInset
+        circle.layer.cornerRadius = 19
+        circle.isUserInteractionEnabled = false
+        danmaku.addSubview(circle)
+        let glyph = PlayerGlyphView(kind: .danmaku, color: playback.danmakuEnabled ? AppleUI.label2 : AppleUI.label3, size: 24)
+        circle.addSubview(glyph)
         NSLayoutConstraint.activate([
-            glyph.centerXAnchor.constraint(equalTo: danmaku.centerXAnchor),
-            glyph.centerYAnchor.constraint(equalTo: danmaku.centerYAnchor),
-            danmaku.widthAnchor.constraint(equalToConstant: 38),
-            danmaku.heightAnchor.constraint(equalToConstant: 38),
+            danmaku.widthAnchor.constraint(equalToConstant: 44),
+            danmaku.heightAnchor.constraint(equalToConstant: 44),
+            circle.centerXAnchor.constraint(equalTo: danmaku.centerXAnchor),
+            circle.centerYAnchor.constraint(equalTo: danmaku.centerYAnchor),
+            circle.widthAnchor.constraint(equalToConstant: 38),
+            circle.heightAnchor.constraint(equalToConstant: 38),
+            glyph.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+            glyph.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
         ])
         danmaku.accessibilityLabel = "弹幕开关"
         danmaku.accessibilityValue = playback.danmakuEnabled ? "开" : "关"
 
-        let stack = UIStackView(arrangedSubviews: [intro, comments, UIView(), danmaku])
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(stack)
+        row.addSubview(intro)
+        row.addSubview(comments)
+        row.addSubview(danmaku)
 
         let sep = UIView()
         sep.backgroundColor = AppleUI.sep
@@ -251,46 +275,21 @@ final class MobilePlayerViewController: UIViewController {
         row.addSubview(sep)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -9),
-            stack.topAnchor.constraint(equalTo: row.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -0.5),
             row.heightAnchor.constraint(equalToConstant: 44),
+            intro.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 15.3),
+            intro.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            intro.heightAnchor.constraint(equalToConstant: 44),
+            comments.leadingAnchor.constraint(equalTo: intro.trailingAnchor, constant: 31.3),
+            comments.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            comments.heightAnchor.constraint(equalToConstant: 44),
+            danmaku.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -9),
+            danmaku.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             sep.leadingAnchor.constraint(equalTo: row.leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             sep.bottomAnchor.constraint(equalTo: row.bottomAnchor),
             sep.heightAnchor.constraint(equalToConstant: 0.5),
-            comments.widthAnchor.constraint(equalTo: intro.widthAnchor),
         ])
-        // 「评论」与「简介」之间空 34：用 leading 约束代替。
-        comments.leadingAnchor.constraint(equalTo: intro.trailingAnchor, constant: 34).isActive = true
         return row
-    }
-
-    private func tabButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> UIButton {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle(title, for: .normal)
-        button.titleLabel?.font = AppleUI.font(size: 15, weight: selected ? .semibold : .regular)
-        button.setTitleColor(selected ? BiliUI.pink : AppleUI.label2, for: .normal)
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-        button.accessibilityTraits = selected ? [.button, .selected] : .button
-        if selected {
-            let underline = UIView()
-            underline.backgroundColor = BiliUI.pink
-            underline.layer.cornerRadius = 1.5
-            underline.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(underline)
-            NSLayoutConstraint.activate([
-                underline.widthAnchor.constraint(equalToConstant: 20),
-                underline.heightAnchor.constraint(equalToConstant: 3),
-                underline.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                underline.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -3),
-            ])
-        }
-        return button
     }
 
     private func selectTab(_ tab: PlayerInfoTab) {
@@ -365,74 +364,26 @@ final class MobilePlayerViewController: UIViewController {
         ])
         container.addArrangedSubview(titleRow)
 
-        // 数据行
-        let views = detail?.stat?.view ?? video.viewCount
-        let danmaku = detail?.stat?.danmaku ?? video.danmakuCount
-        var statParts: [String] = []
-        if views > 0 { statParts.append("\(MobileFormat.count(views))播放") }
-        if danmaku > 0 { statParts.append("\(MobileFormat.count(danmaku))弹幕") }
-        if let date = detail?.publishedAt ?? video.publishedAt {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "zh_CN")
-            formatter.dateFormat = "yyyy年M月d日 HH:mm"
-            statParts.append(formatter.string(from: date))
-        } else if !(detail?.publishedAgoText ?? video.publishedAgoText).isEmpty {
-            statParts.append(detail?.publishedAgoText ?? video.publishedAgoText)
-        }
-        let stats = UILabel(text: statParts.joined(separator: " · "),
-                            font: AppleUI.font(AppleUI.Typeface.meta, numeric: true),
-                            color: AppleUI.label3, lines: 1)
-        stats.translatesAutoresizingMaskIntoConstraints = false
-        let statsWrap = UIView()
-        statsWrap.addSubview(stats)
-        NSLayoutConstraint.activate([
-            stats.leadingAnchor.constraint(equalTo: statsWrap.leadingAnchor, constant: 20),
-            stats.trailingAnchor.constraint(lessThanOrEqualTo: statsWrap.trailingAnchor, constant: -20),
-            stats.topAnchor.constraint(equalTo: statsWrap.topAnchor, constant: 2),
-            stats.bottomAnchor.constraint(equalTo: statsWrap.bottomAnchor, constant: -4),
-        ])
-        container.addArrangedSubview(statsWrap)
+        // 数据行：▶ 数字 · 弹幕图标 数字 · 收藏 N · 日期（图标在前，没有「播放 / 弹幕」文字）
+        container.addArrangedSubview(makeStatsRow())
 
         // UP 行
         container.addArrangedSubview(makeOwnerRow())
 
-        // 操作栏
-        container.addArrangedSubview(makeActionBar())
-
-        // 简介
-        if let desc = detail?.desc, !desc.isEmpty {
-            let descLabel = UILabel(
-                text: desc,
-                font: AppleUI.font(AppleUI.Typeface.body),
-                color: AppleUI.label2,
-                lines: isDescExpanded ? 0 : 2
-            )
-            descLabel.translatesAutoresizingMaskIntoConstraints = false
-            let wrap = UIView()
-            wrap.addSubview(descLabel)
-            NSLayoutConstraint.activate([
-                descLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 20),
-                descLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -20),
-                descLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 4),
-                descLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),
-            ])
-            let tap = UITapGestureRecognizer(target: self, action: #selector(toggleDesc))
-            wrap.addGestureRecognizer(tap)
-            container.addArrangedSubview(wrap)
+        // 简介（4 行 + 展开 / 收起）
+        if let descSection = makeDescSection() {
+            container.addArrangedSubview(descSection)
         }
 
-        // 相关推荐
-        let relatedHeader = UILabel(text: "相关推荐", font: AppleUI.font(AppleUI.Typeface.cardTitle), color: AppleUI.label)
-        let headerWrap = UIView()
-        relatedHeader.translatesAutoresizingMaskIntoConstraints = false
-        headerWrap.addSubview(relatedHeader)
-        NSLayoutConstraint.activate([
-            relatedHeader.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 20),
-            relatedHeader.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: 12),
-            relatedHeader.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor, constant: -8),
-        ])
-        container.addArrangedSubview(headerWrap)
+        // 操作栏 + 6pt 灰条
+        container.addArrangedSubview(makeActionBar())
+        let bar = UIView()
+        bar.backgroundColor = AppleUI.cardInset
+        bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
+        container.addArrangedSubview(bar)
 
+        // 相关推荐：标题 + 自动连播 ›，下面 8pt 列表
+        container.addArrangedSubview(makeRelatedHeader())
         if model.relatedVideos.isEmpty {
             let empty = UILabel(text: "暂无相关推荐", font: AppleUI.font(AppleUI.Typeface.caption), color: AppleUI.label3, alignment: .center)
             empty.heightAnchor.constraint(equalToConstant: 64).isActive = true
@@ -442,7 +393,7 @@ final class MobilePlayerViewController: UIViewController {
             list.axis = .vertical
             list.spacing = 10
             list.isLayoutMarginsRelativeArrangement = true
-            list.layoutMargins = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+            list.layoutMargins = UIEdgeInsets(top: 0, left: 20, bottom: 28, right: 20)
             for related in model.relatedVideos.prefix(8) {
                 list.addArrangedSubview(makeRelatedRow(related))
             }
@@ -452,9 +403,127 @@ final class MobilePlayerViewController: UIViewController {
         return container
     }
 
-    @objc private func toggleDesc() {
-        isDescExpanded.toggle()
-        rebuildInfo()
+    private func makeStatsRow() -> UIView {
+        let views = detail?.stat?.view ?? video.viewCount
+        let danmaku = detail?.stat?.danmaku ?? video.danmakuCount
+        let favorite = detail?.stat?.favorite ?? 0
+        let dateText: String? = {
+            if let date = detail?.publishedAt ?? video.publishedAt {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "zh_CN")
+                formatter.dateFormat = "yyyy年M月d日 HH:mm"
+                return formatter.string(from: date)
+            }
+            let ago = detail?.publishedAgoText ?? video.publishedAgoText
+            return ago.isEmpty ? nil : ago
+        }()
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        if views > 0 {
+            let icon = UIImageView(image: UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)))
+            icon.tintColor = AppleUI.label3
+            let label = UILabel(text: MobileFormat.count(views), font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3)
+            let item = UIStackView(arrangedSubviews: [icon, label])
+            item.axis = .horizontal
+            item.alignment = .center
+            item.spacing = 3
+            stack.addArrangedSubview(item)
+        }
+        if danmaku > 0 {
+            let glyph = PlayerGlyphView(kind: .danmaku, color: AppleUI.label3, size: 12)
+            let label = UILabel(text: MobileFormat.count(danmaku), font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3)
+            let item = UIStackView(arrangedSubviews: [glyph, label])
+            item.axis = .horizontal
+            item.alignment = .center
+            item.spacing = 3
+            stack.addArrangedSubview(item)
+        }
+        if favorite > 0 {
+            stack.addArrangedSubview(UILabel(text: "收藏 \(MobileFormat.count(favorite))", font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3))
+        }
+        if let dateText {
+            stack.addArrangedSubview(UILabel(text: dateText, font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3))
+        }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        stack.addArrangedSubview(spacer)
+
+        let wrap = UIView()
+        wrap.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: wrap.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),
+        ])
+        return wrap
+    }
+
+    private func makeDescSection() -> UIView? {
+        let text = (detail?.desc ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let needsExpand = text.count > 120
+
+        let wrap = UIView()
+        let descLabel = UILabel(
+            text: text,
+            font: AppleUI.font(AppleUI.Typeface.body),
+            color: AppleUI.label2,
+            lines: isDescExpanded ? 0 : 4
+        )
+        descLabel.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(descLabel)
+
+        let toggle = UIButton(type: .system)
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+        toggle.setTitle(isDescExpanded ? "收起" : "展开", for: .normal)
+        toggle.titleLabel?.font = AppleUI.font(AppleUI.Typeface.meta)
+        toggle.setTitleColor(AppleUI.accent, for: .normal)
+        toggle.contentHorizontalAlignment = .leading
+        toggle.alpha = needsExpand ? 1 : 0
+        toggle.isUserInteractionEnabled = needsExpand
+        toggle.accessibilityLabel = isDescExpanded ? "收起简介" : "展开简介"
+        toggle.addAction(UIAction { [weak self] _ in
+            self?.isDescExpanded.toggle()
+            self?.rebuildInfo()
+        }, for: .touchUpInside)
+        wrap.addSubview(toggle)
+
+        NSLayoutConstraint.activate([
+            descLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 20),
+            descLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -20),
+            descLabel.topAnchor.constraint(equalTo: wrap.topAnchor),
+            toggle.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 20),
+            toggle.topAnchor.constraint(equalTo: descLabel.bottomAnchor, constant: 4),
+            toggle.heightAnchor.constraint(equalToConstant: 44),
+            toggle.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),
+        ])
+        return wrap
+    }
+
+    private func makeRelatedHeader() -> UIView {
+        let wrap = UIView()
+        let title = UILabel(text: "相关推荐", font: AppleUI.font(AppleUI.Typeface.cardTitle), color: AppleUI.label)
+        let auto = UILabel(text: "自动连播 ›", font: AppleUI.font(AppleUI.Typeface.caption), color: AppleUI.label3)
+        title.translatesAutoresizingMaskIntoConstraints = false
+        auto.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(title)
+        wrap.addSubview(auto)
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 20),
+            title.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            auto.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -20),
+            auto.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            auto.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 8),
+            wrap.heightAnchor.constraint(equalToConstant: 26 + 8 + 12),
+            title.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 12 + (26 - 22) / 2),
+        ])
+        return wrap
     }
 
     private func makeOwnerRow() -> UIView {
@@ -479,21 +548,36 @@ final class MobilePlayerViewController: UIViewController {
         nameStack.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(nameStack)
 
-        let follow = UIButton(type: .system)
+        let follow = UIControl()
         follow.translatesAutoresizingMaskIntoConstraints = false
-        follow.setTitle(followed ? "已关注" : "＋ 关注", for: .normal)
-        follow.titleLabel?.font = AppleUI.font(AppleUI.Typeface.body)
-        follow.setTitleColor(followed ? AppleUI.label2 : .white, for: .normal)
+        follow.backgroundColor = followed ? .clear : AppleUI.accent
+        follow.layer.cornerRadius = 12
         if followed {
-            follow.backgroundColor = .clear
             follow.layer.borderWidth = 1
             follow.layer.borderColor = AppleUI.label2.cgColor
-        } else {
-            follow.backgroundColor = AppleUI.accent
         }
-        follow.layer.cornerRadius = 12
-        follow.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-        follow.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        let followStack = UIStackView()
+        followStack.axis = .horizontal
+        followStack.alignment = .center
+        followStack.spacing = 3
+        followStack.isUserInteractionEnabled = false
+        followStack.translatesAutoresizingMaskIntoConstraints = false
+        if !followed {
+            let plus = UIImageView(image: UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+            plus.tintColor = .white
+            followStack.addArrangedSubview(plus)
+        }
+        let followLabel = UILabel(text: followed ? "已关注" : "关注",
+                                  font: AppleUI.font(AppleUI.Typeface.body),
+                                  color: followed ? AppleUI.label2 : .white)
+        followStack.addArrangedSubview(followLabel)
+        follow.addSubview(followStack)
+        NSLayoutConstraint.activate([
+            followStack.leadingAnchor.constraint(equalTo: follow.leadingAnchor, constant: followed ? 14 : 12),
+            followStack.trailingAnchor.constraint(equalTo: follow.trailingAnchor, constant: -14),
+            followStack.centerYAnchor.constraint(equalTo: follow.centerYAnchor),
+            follow.heightAnchor.constraint(equalToConstant: 24),
+        ])
         follow.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             if self.model.hasAccount {
@@ -502,6 +586,9 @@ final class MobilePlayerViewController: UIViewController {
                 self.model.presentLogin(reason: LoginCopy.followUP)
             }
         }, for: .touchUpInside)
+        follow.isAccessibilityElement = true
+        follow.accessibilityLabel = followed ? "已关注" : "关注"
+        follow.accessibilityTraits = .button
         row.addSubview(follow)
 
         NSLayoutConstraint.activate([
@@ -659,9 +746,30 @@ final class MobilePlayerViewController: UIViewController {
         upRow.axis = .horizontal
         upRow.alignment = .center
         upRow.spacing = 4
-        let stats = UILabel(text: "\(related.viewCount > 0 ? MobileFormat.count(related.viewCount) + "播放" : "")\(related.danmakuCount > 0 ? " · " + MobileFormat.count(related.danmakuCount) + "弹幕" : "")",
-                            font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3)
-        let text = UIStackView(arrangedSubviews: [title, upRow, stats])
+        let statsRow = UIStackView()
+        statsRow.axis = .horizontal
+        statsRow.alignment = .center
+        statsRow.spacing = 8
+        if related.viewCount > 0 {
+            let icon = UIImageView(image: UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .regular)))
+            icon.tintColor = AppleUI.label3
+            let count = UILabel(text: MobileFormat.count(related.viewCount), font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3)
+            let item = UIStackView(arrangedSubviews: [icon, count])
+            item.axis = .horizontal
+            item.alignment = .center
+            item.spacing = 3
+            statsRow.addArrangedSubview(item)
+        }
+        if related.danmakuCount > 0 {
+            let glyph = PlayerGlyphView(kind: .danmaku, color: AppleUI.label3, size: 12)
+            let count = UILabel(text: MobileFormat.count(related.danmakuCount), font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3)
+            let item = UIStackView(arrangedSubviews: [glyph, count])
+            item.axis = .horizontal
+            item.alignment = .center
+            item.spacing = 3
+            statsRow.addArrangedSubview(item)
+        }
+        let text = UIStackView(arrangedSubviews: [title, upRow, statsRow])
         text.axis = .vertical
         text.alignment = .leading
         text.spacing = 5
@@ -926,8 +1034,14 @@ final class MobilePlayerViewController: UIViewController {
         controls.refresh()
         controls.refreshMenu()
 
-        if playback.isReady {
-            scheduleControlsHideIfNeeded()
+        // 只在播放状态真正切换时安排自动隐藏：画面亮度采样（每秒）也会触发 applyPlayback，
+        // 不能因此把已隐藏的控制层再弹出来（否则 1.6 秒自动隐藏会被打断）。
+        let playingNow = playback.isReady && playback.isPlaying
+        if playingNow != lastPlaying {
+            lastPlaying = playingNow
+            if playingNow {
+                scheduleControlsHideIfNeeded()
+            }
         }
         if !playback.isPlaying {
             hideControlsTask?.cancel()
@@ -1170,5 +1284,58 @@ private final class ActionCellButton: UIButton {
 
     override var isEnabled: Bool {
         didSet { alpha = isEnabled ? 1 : 0.35 }
+    }
+}
+
+/// 简介 / 评论 tab：标题 15 + 可选数字 12（等宽），选中粉字 + 20×3 下划线。
+private final class PlayerTabControl: UIControl {
+    init(title: String, count: String?, titleColor: UIColor, countColor: UIColor, selected: Bool) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let titleLabel = UILabel(text: title, font: AppleUI.font(AppleUI.Typeface.body), color: titleColor)
+        let stack = UIStackView(arrangedSubviews: [titleLabel])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        if let count {
+            let countLabel = UILabel(text: count, font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: countColor)
+            stack.addArrangedSubview(countLabel)
+        }
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        if selected {
+            let underline = UIView()
+            underline.backgroundColor = BiliUI.pink
+            underline.layer.cornerRadius = 1.5
+            underline.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(underline)
+            NSLayoutConstraint.activate([
+                underline.widthAnchor.constraint(equalToConstant: 20),
+                underline.heightAnchor.constraint(equalToConstant: 3),
+                underline.centerXAnchor.constraint(equalTo: centerXAnchor),
+                underline.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            ])
+        }
+        isAccessibilityElement = true
+        accessibilityTraits = selected ? [.button, .selected] : .button
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 命中区左右各补到 44pt 宽（「简介」只有 30pt 宽）；与相邻 tab 间距 31pt，不会互抢。
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx = max(0, (44 - bounds.width) / 2)
+        let dy = max(0, (44 - bounds.height) / 2)
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+    }
+
+    override var isHighlighted: Bool {
+        didSet { alpha = isHighlighted ? 0.6 : 1 }
     }
 }
