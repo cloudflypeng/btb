@@ -178,6 +178,12 @@ final class AvatarImageView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// 换头像（账号切换时用）。
+    func setImage(url: URL?) {
+        imageView.setImage(url: url)
+        fallback.isHidden = url != nil
+    }
+
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         layer.borderColor = AppleUI.sep.cgColor

@@ -141,6 +141,8 @@ final class LandingSegmentedControl: UIView {
             addSubview(label)
             addSubview(underline)
             NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: leadingAnchor),
+                label.trailingAnchor.constraint(equalTo: trailingAnchor),
                 label.centerXAnchor.constraint(equalTo: centerXAnchor),
                 label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4),
                 underline.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -242,6 +244,8 @@ final class LandingCategoryRow: UIView {
             addSubview(underline)
             NSLayoutConstraint.activate([
                 label.topAnchor.constraint(equalTo: topAnchor),
+                label.leadingAnchor.constraint(equalTo: leadingAnchor),
+                label.trailingAnchor.constraint(equalTo: trailingAnchor),
                 label.centerXAnchor.constraint(equalTo: centerXAnchor),
                 underline.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 6),
                 underline.centerXAnchor.constraint(equalTo: centerXAnchor),

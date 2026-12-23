@@ -46,6 +46,9 @@ final class ProfileLoginButtonControl: ActionControl {
 
         let label = UILabel(text: "登录", font: AppleUI.font(AppleUI.Typeface.body), color: .white)
         label.isUserInteractionEnabled = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentHuggingPriority(.required, for: .horizontal)
         capsule.addSubview(label)
 
         NSLayoutConstraint.activate([

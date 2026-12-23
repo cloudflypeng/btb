@@ -7,13 +7,14 @@ import UIKit
 /// 对应的 SwiftUI 原件是 `MobilePlayerView.swift`；播放控制、清晰度、字幕、弹幕、
 /// 投屏、进度全部走 `MobilePlaybackController`。
 @MainActor
-final class MobilePlayerViewController: UIViewController {
+final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
 
     let video: VideoItem
     let model: AppModel
     var onClose: (() -> Void)?
 
     private let playback = MobilePlaybackController()
+    private let cast = MobileCastController()
     private let hudModel = MobilePlayerHUDModel()
     private let thumbnails = VideoThumbnails()
     private var wait = MobileWaitMachine()
@@ -36,6 +37,23 @@ final class MobilePlayerViewController: UIViewController {
     private var isTitleExpanded = false
     private var isDescExpanded = false
     private var isFill = false
+    private var pendingContentOffset: CGPoint?
+
+    // 评论（对应 SwiftUI 的评论区 + 底部输入栏）
+    private var commentText = ""
+    private var replyTarget: VideoComment?
+    private var expandedComments: Set<Int64> = []
+    private let commentWait = MobileWaitMachine()
+    private let commentWaitLoop = ObservedValueLoop()
+    private var commentWaitPending: Bool?
+    private var commentWaitFailed: Bool?
+    private let commentBar = UIView()
+    private let commentInputBar = PlayerCommentInputBar()
+    private let commentLoginBar = PlayerCommentLoginBar()
+    private var commentBarBottom: NSLayoutConstraint!
+    private var commentBarContentBottom: NSLayoutConstraint!
+    private weak var commentsFooter: InfiniteFooterView?
+    private var keyboardOverlap: CGFloat = 0
 
     // 控制层显隐
     private var controlsVisible = true
@@ -66,6 +84,27 @@ final class MobilePlayerViewController: UIViewController {
         armPlayback()
         armModel()
         start()
+        armCommentWait()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardFrameWillChange(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardWillHide(_:)),
+            name: UIResponder.keyboardWillHideNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        // `ObservedValueLoop` 是 @MainActor 类：deinit 里不能直接调它的方法，
+        // 交给主线程上的任务收尾（它本身是 Sendable）。
+        let loop = commentWaitLoop
+        Task { @MainActor in loop.stop() }
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -78,6 +117,14 @@ final class MobilePlayerViewController: UIViewController {
         MobileOrientation.shared.setAllowsLandscape(false)
         hideControlsTask?.cancel()
         progressTimer?.invalidate()
+        // 电视流是经这台手机转发的：离开播放页就结束投屏会话。
+        if cast.hasTarget {
+            let target = cast
+            let controller = playback
+            Task { @MainActor in
+                await target.stop(playback: controller)
+            }
+        }
     }
 
     override var prefersStatusBarHidden: Bool { landscape }
@@ -87,6 +134,13 @@ final class MobilePlayerViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layout()
+        // 重建信息区后把滚动位置放回去（评论点赞 / 加载更多不会跳回顶部）。
+        if let offset = pendingContentOffset {
+            pendingContentOffset = nil
+            let maxY = max(0, infoScroll.contentSize.height - infoScroll.bounds.height)
+            infoScroll.contentOffset = CGPoint(x: 0, y: min(offset.y, maxY))
+        }
+        triggerCommentsLoadMore()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -103,16 +157,26 @@ final class MobilePlayerViewController: UIViewController {
         if isLandscape {
             canvas.frame = bounds
             infoScroll.isHidden = true
+            commentBar.isHidden = true
         } else {
             let top = view.safeAreaInsets.top
             let canvasHeight = (bounds.width * 9 / 16).rounded()
             canvas.frame = CGRect(x: 0, y: top, width: bounds.width, height: canvasHeight)
             infoScroll.isHidden = false
-            infoScroll.frame = CGRect(x: 0, y: top + canvasHeight, width: bounds.width, height: max(bounds.height - top - canvasHeight, 0))
+            commentBar.isHidden = infoTab != .comments
+            // 底部评论条（输入栏 / 登录提示）占掉的高度 + 键盘高度。
+            let barHeight = commentBar.isHidden ? 0 : commentBar.bounds.height
+            infoScroll.frame = CGRect(
+                x: 0,
+                y: top + canvasHeight,
+                width: bounds.width,
+                height: max(bounds.height - top - canvasHeight - barHeight - keyboardOverlap, 0)
+            )
         }
         gestureView.allowsDismissDrag = !isLandscape
         gestureView.allowsEdgeDismiss = isLandscape
         controls.isFullscreen = isLandscape
+        updateCommentBarBottomInset()
     }
 
     // MARK: - 画布
@@ -183,6 +247,8 @@ final class MobilePlayerViewController: UIViewController {
         infoScroll.translatesAutoresizingMaskIntoConstraints = false
         infoScroll.backgroundColor = AppleUI.bg
         infoScroll.alwaysBounceVertical = true
+        infoScroll.delegate = self
+        infoScroll.keyboardDismissMode = .interactive
         view.addSubview(infoScroll)
 
         infoStack.axis = .vertical
@@ -197,9 +263,80 @@ final class MobilePlayerViewController: UIViewController {
             infoStack.bottomAnchor.constraint(equalTo: infoScroll.contentLayoutGuide.bottomAnchor),
             infoStack.widthAnchor.constraint(equalTo: view.widthAnchor),
         ])
+
+        buildCommentBar()
+    }
+
+    /// 底部评论条（只在评论 tab 出现）：登录后是输入栏，未登录是「登录 / 查看更多评论」。
+    private func buildCommentBar() {
+        commentBar.translatesAutoresizingMaskIntoConstraints = false
+        commentBar.backgroundColor = AppleUI.bg
+        view.addSubview(commentBar)
+
+        let sep = UIView()
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.backgroundColor = AppleUI.sep
+        commentBar.addSubview(sep)
+
+        let content = UIStackView()
+        content.axis = .vertical
+        content.spacing = 0
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.addArrangedSubview(commentInputBar)
+        content.addArrangedSubview(commentLoginBar)
+        commentBar.addSubview(content)
+
+        commentBarBottom = commentBar.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        commentBarContentBottom = content.bottomAnchor.constraint(equalTo: commentBar.bottomAnchor)
+
+        NSLayoutConstraint.activate([
+            commentBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            commentBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sep.topAnchor.constraint(equalTo: commentBar.topAnchor),
+            sep.leadingAnchor.constraint(equalTo: commentBar.leadingAnchor),
+            sep.trailingAnchor.constraint(equalTo: commentBar.trailingAnchor),
+            sep.heightAnchor.constraint(equalToConstant: 0.5),
+            content.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: commentBar.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: commentBar.trailingAnchor),
+            commentBarContentBottom,
+            commentBarBottom,
+        ])
+
+        commentInputBar.onTextChange = { [weak self] text in
+            self?.commentText = text
+        }
+        commentInputBar.onSend = { [weak self] in self?.sendComment() }
+        commentInputBar.onCancelReply = { [weak self] in
+            self?.replyTarget = nil
+            self?.applyCommentBar()
+        }
+        commentLoginBar.onTap = { [weak self] in self?.model.presentLogin() }
+
+        updateCommentBarVisibility()
+    }
+
+    /// 输入栏 / 登录提示条二选一（内容区用 stack 里的隐藏自动收起）。
+    private func updateCommentBarVisibility() {
+        let loggedIn = model.hasAccount
+        commentInputBar.isHidden = !loggedIn
+        commentLoginBar.isHidden = loggedIn
+        layout()
+    }
+
+    /// 刷新输入栏（占位文案 / 回复目标 / 发送状态 / 头像）。
+    private func applyCommentBar() {
+        updateCommentBarVisibility()
+        commentInputBar.update(
+            text: commentText,
+            replyTarget: replyTarget,
+            isPosting: model.isPostingComment,
+            avatarURL: model.activeAccount?.avatarURL
+        )
     }
 
     private func rebuildInfo() {
+        let offset = infoScroll.contentOffset
         infoStack.arrangedSubviews.forEach {
             infoStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -213,6 +350,7 @@ final class MobilePlayerViewController: UIViewController {
         let spacer = UIView()
         spacer.heightAnchor.constraint(equalToConstant: 28).isActive = true
         infoStack.addArrangedSubview(spacer)
+        pendingContentOffset = offset
     }
 
     private func makeInfoTabs() -> UIView {
@@ -298,7 +436,9 @@ final class MobilePlayerViewController: UIViewController {
         if tab == .comments, model.comments.isEmpty, !model.isLoadingComments {
             Task { await model.reloadComments() }
         }
+        infoScroll.setContentOffset(.zero, animated: false)
         rebuildInfo()
+        applyCommentBar()
     }
 
     @objc private func toggleDanmaku() {
@@ -826,64 +966,220 @@ final class MobilePlayerViewController: UIViewController {
 
     // MARK: 评论
 
+    /// 评论区：头（标题 + 排序）+ 体（骨架 / 空态 / 失败态 / 列表 + 页脚）。
     private func makeCommentsSection() -> UIView {
+        syncCommentWait()
         let container = UIStackView()
         container.axis = .vertical
         container.alignment = .fill
         container.spacing = 0
+        container.isLayoutMarginsRelativeArrangement = true
+        container.layoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 0, right: 16)
 
-        if model.comments.isEmpty {
-            if model.commentsError != nil {
+        let header = PlayerCommentsHeaderView(total: model.commentTotal, sort: model.commentSort) { [weak self] sort in
+            guard let self else { return }
+            Task { await self.model.setCommentSort(sort) }
+        }
+        container.addArrangedSubview(header)
+        // 正文与头之间留 8（SwiftUI：commentsBody.padding(.top, 8)）
+        container.setCustomSpacing(8, after: header)
+
+        switch commentWait.phase {
+        case .failed:
+            if model.comments.isEmpty {
                 let box = UIView()
-                box.heightAnchor.constraint(equalToConstant: 120).isActive = true
-                box.addFilling(FailureStateView(onRetry: { [weak self] in
-                    Task { await self?.model.reloadComments() }
-                }))
-                container.addArrangedSubview(box)
-            } else if model.isLoadingComments {
-                let spinner = UIActivityIndicatorView(style: .medium)
-                spinner.startAnimating()
-                let box = UIView()
-                box.heightAnchor.constraint(equalToConstant: 80).isActive = true
-                box.addFilling(spinner)
+                box.heightAnchor.constraint(equalToConstant: 96).isActive = true
+                box.addFilling(FailureStateView(onRetry: { [weak self] in self?.retryComments() }))
                 container.addArrangedSubview(box)
             } else {
-                let empty = UILabel(text: "还没有评论", font: AppleUI.font(AppleUI.Typeface.caption), color: AppleUI.label3, alignment: .center)
-                empty.heightAnchor.constraint(equalToConstant: 96).isActive = true
-                container.addArrangedSubview(empty)
+                // 已经有旧评论：失败只是一条轻提示，不清空列表。
+                container.addArrangedSubview(FailureBannerView(onRetry: { [weak self] in self?.retryComments() }))
+                container.addArrangedSubview(makeCommentsList())
+                container.addArrangedSubview(makeCommentsFooter())
             }
-            return container
-        }
-
-        for comment in model.comments.prefix(20) {
-            container.addArrangedSubview(makeCommentRow(comment))
+        case .skeleton:
+            container.addArrangedSubview(PlayerCommentSkeletonView())
+        case .waiting:
+            let box = UIView()
+            box.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            container.addArrangedSubview(box)
+        case .idle:
+            if model.comments.isEmpty {
+                container.addArrangedSubview(PlayerCommentEmptyView(onAction: { [weak self] in self?.commentEmptyAction() }))
+            } else {
+                container.addArrangedSubview(makeCommentsList())
+                container.addArrangedSubview(makeCommentsFooter())
+            }
         }
         return container
     }
 
+    private func makeCommentsList() -> UIView {
+        let list = UIStackView()
+        list.axis = .vertical
+        list.alignment = .fill
+        list.spacing = 12
+        for comment in model.comments {
+            list.addArrangedSubview(makeCommentRow(comment))
+        }
+        return list
+    }
+
+    /// 无限滚动页脚：加载中转圈 / 重试 / 没有更多评论了。
+    private func makeCommentsFooter() -> UIView {
+        let footer = InfiniteFooterView(onLoadMore: { [weak self] in
+            guard let self else { return }
+            Task { await self.model.loadMoreComments() }
+        })
+        footer.update(
+            isLoading: model.isLoadingComments,
+            hasMore: model.comments.count < model.commentTotal,
+            failed: model.commentsError != nil,
+            endText: PlayerCopy.commentNoMore
+        )
+        commentsFooter = footer
+        return footer
+    }
+
     private func makeCommentRow(_ comment: VideoComment) -> UIView {
-        let row = UIView()
-        let avatar = AvatarImageView(url: comment.avatarURL, size: 32)
-        row.addSubview(avatar)
-        let author = UILabel(text: comment.author, font: AppleUI.font(AppleUI.Typeface.caption), color: AppleUI.label2)
-        let time = UILabel(text: comment.timeText, font: AppleUI.font(AppleUI.Typeface.meta), color: AppleUI.label3)
-        let message = UILabel(text: comment.message, font: AppleUI.font(AppleUI.Typeface.body), color: AppleUI.label, lines: 0)
-        let like = UILabel(text: "赞 \(MobileFormat.count(comment.likeCount))", font: AppleUI.font(AppleUI.Typeface.meta, numeric: true), color: AppleUI.label3)
-        let stack = UIStackView(arrangedSubviews: [author, time, message, like])
-        stack.axis = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(stack)
-        NSLayoutConstraint.activate([
-            avatar.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 20),
-            avatar.topAnchor.constraint(equalTo: row.topAnchor, constant: 10),
-            stack.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: row.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -10),
-        ])
+        let row = PlayerCommentRowView(
+            comment: comment,
+            isEnabled: model.hasAccount,
+            isExpanded: expandedComments.contains(comment.id)
+        )
+        row.onToggleExpand = { [weak self] in
+            guard let self else { return }
+            if self.expandedComments.contains(comment.id) {
+                self.expandedComments.remove(comment.id)
+            } else {
+                self.expandedComments.insert(comment.id)
+            }
+            self.rebuildInfo()
+        }
+        row.onLike = { [weak self] in
+            guard let self else { return }
+            Task { await self.model.toggleCommentLike(comment) }
+        }
+        row.onReply = { [weak self] in self?.beginReply(to: comment) }
+        row.onCopy = { UIPasteboard.general.string = comment.message }
+        row.onReport = { [weak self] reason in
+            guard let self else { return }
+            Task { await self.model.reportComment(comment, reason: reason) }
+        }
         return row
+    }
+
+    /// 「重试」：立刻回到骨架态（请求状态机自己管超时），再发一次。
+    private func retryComments() {
+        commentWait.retry()
+        Task { await model.reloadComments() }
+    }
+
+    /// 空态的「来发第一条评论」：已登录聚焦输入框，未登录拉登录。
+    private func commentEmptyAction() {
+        if model.hasAccount {
+            commentInputBar.focusInput()
+        } else {
+            model.presentLogin()
+        }
+    }
+
+    /// 点「回复」：没有线程页，就把这条根评论设为回复目标并聚焦输入框。
+    private func beginReply(to comment: VideoComment) {
+        guard model.hasAccount else {
+            model.presentLogin()
+            return
+        }
+        replyTarget = comment
+        applyCommentBar()
+        commentInputBar.focusInput()
+    }
+
+    private func sendComment() {
+        let text = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let sent = await self.model.postComment(text, replyTo: self.replyTarget)
+            if sent {
+                self.commentText = ""
+                self.replyTarget = nil
+                self.commentInputBar.setText("")
+                self.applyCommentBar()
+                self.commentInputBar.dismissKeyboard()
+            }
+        }
+    }
+
+    /// 把请求状态接到等待状态机（骨架 400ms 后出现，超时切失败态）。
+    private func syncCommentWait() {
+        let pending = model.isLoadingComments && model.comments.isEmpty
+        let failed = model.commentsError != nil
+        guard pending != commentWaitPending || failed != commentWaitFailed else { return }
+        commentWaitPending = pending
+        commentWaitFailed = failed
+        commentWait.update(pending: pending, failed: failed)
+    }
+
+    /// 观察等待状态机的阶段变化（骨架 ↔ 失败态是延时发生的，不会经过模型）。
+    private func armCommentWait() {
+        commentWaitLoop.run(
+            read: { [weak self] in _ = self?.commentWait.phase },
+            onChange: { [weak self] in
+                guard let self, self.infoTab == .comments else { return }
+                self.rebuildInfo()
+            }
+        )
+    }
+
+    /// 滚到接近底部时加载下一页（对应 SwiftUI 的 InfiniteScrollFooter.onAppear）。
+    private func triggerCommentsLoadMore() {
+        guard infoTab == .comments, let footer = commentsFooter else { return }
+        let distance = infoScroll.contentSize.height - (infoScroll.contentOffset.y + infoScroll.bounds.height)
+        if distance < 240 {
+            footer.triggerIfNeeded()
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === infoScroll else { return }
+        triggerCommentsLoadMore()
+    }
+
+    // MARK: 键盘
+
+    @objc private func keyboardFrameWillChange(_ note: Notification) {
+        guard let frameValue = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
+        let frame = view.convert(frameValue.cgRectValue, from: nil)
+        let overlap = max(0, view.bounds.maxY - frame.minY)
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? 7
+        applyKeyboardOverlap(overlap, duration: duration, curve: curve)
+    }
+
+    @objc private func keyboardWillHide(_ note: Notification) {
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? 7
+        applyKeyboardOverlap(0, duration: duration, curve: curve)
+    }
+
+    private func applyKeyboardOverlap(_ overlap: CGFloat, duration: Double, curve: Int) {
+        keyboardOverlap = overlap
+        commentBarBottom.constant = -overlap
+        updateCommentBarBottomInset()
+        let options = UIView.AnimationOptions(rawValue: UInt(curve << 16))
+        UIView.animate(withDuration: duration, delay: 0, options: options) {
+            self.view.layoutIfNeeded()
+            self.layout()
+        }
+    }
+
+    /// 键盘收起时，输入栏内容要抬到 Home 指示条上方（SwiftUI 的 safeAreaInset 效果）。
+    private func updateCommentBarBottomInset() {
+        let inset = keyboardOverlap > 0 ? 0 : view.safeAreaInsets.bottom
+        if commentBarContentBottom.constant != -inset {
+            commentBarContentBottom.constant = -inset
+        }
     }
 
     // MARK: - 事件接线
@@ -937,6 +1233,14 @@ final class MobilePlayerViewController: UIViewController {
 
     private func start() {
         coverView.setImage(url: video.coverURL)
+        cast.attach(core: model.core)
+        playback.onStopCast = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.cast.stop(playback: self.playback)
+            }
+        }
         Task { @MainActor in
             model.openVideo(video)
             await playback.load(video: video, model: model)
@@ -1062,6 +1366,10 @@ final class MobilePlayerViewController: UIViewController {
             _ = self.model.commentTotal
             _ = self.model.commentsError
             _ = self.model.isLoadingComments
+            _ = self.model.commentSort
+            _ = self.model.isPostingComment
+            _ = self.model.hasAccount
+            _ = self.model.activeAccount?.avatarURL
             _ = self.model.relatedVideos.count
             _ = self.model.relation?.like
             _ = self.model.relation?.attention
@@ -1075,6 +1383,7 @@ final class MobilePlayerViewController: UIViewController {
     private func applyModel() {
         wait.update(pending: model.isLoadingDetail, failed: model.detailError != nil)
         rebuildInfo()
+        applyCommentBar()
     }
 
     // MARK: - 控制层显隐
@@ -1199,13 +1508,39 @@ final class MobilePlayerViewController: UIViewController {
     }
 
     private func openShare() {
-        let activity = UIActivityViewController(activityItems: ["https://www.bilibili.com/video/\(video.bvid)"], applicationActivities: nil)
-        present(activity, animated: true)
+        guard presentedViewController == nil else { return }
+        let sheetVC = MobilePlayerShareSheetViewController(
+            video: video,
+            detail: detail,
+            playback: playback,
+            model: model,
+            onCast: { [weak self] in self?.openCastSheet() }
+        )
+        sheetVC.modalPresentationStyle = .pageSheet
+        if let sheet = sheetVC.sheetPresentationController {
+            // 半屏 sheet：约 62% 屏高，顶圆角 8，系统拖拽条藏掉（自绘）。
+            sheet.detents = [.custom { context in context.maximumDetentValue * 0.62 }]
+            sheet.prefersGrabberVisible = false
+            sheet.preferredCornerRadius = 8
+        }
+        present(sheetVC, animated: true)
     }
 
     private func openCastSheet() {
-        // 批 1：投屏弹层暂时用系统 AirPlay 面板入口；DLNA 弹层见 MobileCastSheet（批 2 换 UIKit）。
-        model.showToast("请在更多里选择投屏设备")
+        if let presented = presentedViewController {
+            presented.dismiss(animated: true)
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard let self, self.view.window != nil, self.presentedViewController == nil else { return }
+            let sheetVC = MobileCastSheetViewController(video: self.video, playback: self.playback, cast: self.cast)
+            sheetVC.modalPresentationStyle = .pageSheet
+            if let sheet = sheetVC.sheetPresentationController {
+                sheet.detents = [.medium(), .large()]
+                sheet.prefersGrabberVisible = true
+            }
+            self.present(sheetVC, animated: true)
+        }
     }
 }
 

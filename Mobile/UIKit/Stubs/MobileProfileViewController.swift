@@ -215,8 +215,10 @@ final class MobileProfileViewController: UIViewController {
             row.addArrangedSubview(spacer)
         } else {
             let spacer = UIView()
+            spacer.translatesAutoresizingMaskIntoConstraints = false
             spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
             spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: AppleUI.Metric.Grid.xs).isActive = true
             let login = ProfileLoginButtonControl { [weak self] in
                 self?.model.presentLogin()
             }
