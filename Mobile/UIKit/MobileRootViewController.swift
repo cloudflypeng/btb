@@ -1,5 +1,4 @@
 import UIKit
-import SwiftUI
 
 /// UIKit 外壳共享的对象：模型、路由、播放页入口。
 @MainActor
@@ -22,21 +21,15 @@ final class MobileUIShell {
         root.present(player, animated: true)
     }
 
-    /// 打开登录页（暂时用 SwiftUI 版，批 2/3 换 UIKit）。
+    /// 打开登录页（UIKit 版）。
     func presentLogin(from presenter: UIViewController) {
-        let host = UIHostingController(rootView: AnyView(
-            MobileLoginView()
-                .environment(model)
-        ))
-        host.modalPresentationStyle = .pageSheet
-        presenter.present(host, animated: true)
+        let login = MobileLoginViewController()
+        login.modalPresentationStyle = .pageSheet
+        presenter.present(login, animated: true)
     }
 }
 
 /// 根容器（UIKit）：五个 Tab + 悬浮玻璃胶囊 + 启动遮罩 + toast。
-///
-/// 首页是 UIKit；动态 / 发现 / 消息 / 我的 暂时用 `UIHostingController` 装旧的
-/// SwiftUI 页面（批 2 起逐个换成 UIKit，全部换完删掉 SwiftUI）。
 final class MobileRootViewController: UIViewController {
 
     private let shell = MobileUIShell.shared
@@ -62,15 +55,14 @@ final class MobileRootViewController: UIViewController {
     /// 供首页等子页切 Tab。
     func showTab(_ tab: MobileTab) { select(tab) }
 
-    /// 临时：搜索页用 SwiftUI 版（批 2/3 换 UIKit）。
+    /// 推入搜索页（UIKit 版）。
+    func pushSearch(from nav: UINavigationController) {
+        nav.pushViewController(MobileSearchViewController(), animated: true)
+    }
+
+    /// 旧名字保留（首页仍按这个名字调用）。
     func pushLegacySearch(from nav: UINavigationController) {
-        let host = UIHostingController(rootView: AnyView(
-            MobileSearchView()
-                .environment(model)
-                .environment(router)
-        ))
-        host.navigationItem.title = "搜索"
-        nav.pushViewController(host, animated: true)
+        pushSearch(from: nav)
     }
 
     override func viewDidLoad() {
@@ -128,18 +120,10 @@ final class MobileRootViewController: UIViewController {
 
     private func buildTabs() {
         tabControllers[.home] = makeHomeTab()
-        tabControllers[.dynamic] = makeLegacyTab {
-            AnyView(NavigationStack { MobileDynamicView() })
-        }
-        tabControllers[.discover] = makeLegacyTab {
-            AnyView(NavigationStack { MobileDiscoverView() })
-        }
-        tabControllers[.messages] = makeLegacyTab {
-            AnyView(NavigationStack { MobileMessageView() })
-        }
-        tabControllers[.profile] = makeLegacyTab {
-            AnyView(NavigationStack { MobileProfileView() })
-        }
+        tabControllers[.dynamic] = makeTab(MobileDynamicViewController())
+        tabControllers[.discover] = makeTab(MobileDiscoverViewController())
+        tabControllers[.messages] = makeTab(MobileMessageViewController())
+        tabControllers[.profile] = makeTab(MobileProfileViewController())
     }
 
     private func makeHomeTab() -> UIViewController {
@@ -151,15 +135,14 @@ final class MobileRootViewController: UIViewController {
         return nav
     }
 
-    /// 临时：用 SwiftUI 宿主装还没转换的页面。
-    private func makeLegacyTab(_ makeRoot: @escaping () -> AnyView) -> UIViewController {
-        let host = UIHostingController(rootView: AnyView(
-            makeRoot()
-                .environment(model)
-                .environment(router)
-        ))
-        host.additionalSafeAreaInsets.bottom = AppleUI.Metric.tabBarH + AppleUI.Metric.tabBarBottom
-        return host
+    /// 每个 Tab 一个 UINavigationController：根页隐藏系统导航栏、自绘页头；
+    /// 被推入的二级页按各自页面决定是否显示系统导航栏（大标题 / inline）。
+    private func makeTab(_ root: UIViewController) -> UIViewController {
+        let nav = UINavigationController(rootViewController: root)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.delegate = self
+        nav.setNavigationBarHidden(true, animated: false)
+        return nav
     }
 
     private func select(_ tab: MobileTab, animated: Bool = true) {
@@ -240,13 +223,13 @@ final class MobileRootViewController: UIViewController {
             hideToast()
         }
 
-        // 登录 sheet（暂时用 SwiftUI 版）
+        // 登录 sheet
         if model.isLoginSheetPresented {
             if !loginSheetPresented, !isShowingPlayer {
                 loginSheetPresented = true
-                let host = UIHostingController(rootView: AnyView(MobileLoginView().environment(model)))
-                host.modalPresentationStyle = .pageSheet
-                present(host, animated: true)
+                let login = MobileLoginViewController()
+                login.modalPresentationStyle = .pageSheet
+                present(login, animated: true)
             }
         } else if loginSheetPresented {
             loginSheetPresented = false

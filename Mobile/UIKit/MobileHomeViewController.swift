@@ -197,7 +197,7 @@ final class MobileHomeViewController: UIViewController {
 
     @objc private func openSearch() {
         guard let navigationController else { return }
-        shell.root?.pushLegacySearch(from: navigationController)
+        shell.root?.pushSearch(from: navigationController)
     }
 
     @objc private func handleRefresh() {
