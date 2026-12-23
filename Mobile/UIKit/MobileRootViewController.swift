@@ -59,6 +59,20 @@ final class MobileRootViewController: UIViewController {
         presentedViewController is MobilePlayerViewController
     }
 
+    /// 供首页等子页切 Tab。
+    func showTab(_ tab: MobileTab) { select(tab) }
+
+    /// 临时：搜索页用 SwiftUI 版（批 2/3 换 UIKit）。
+    func pushLegacySearch(from nav: UINavigationController) {
+        let host = UIHostingController(rootView: AnyView(
+            MobileSearchView()
+                .environment(model)
+                .environment(router)
+        ))
+        host.navigationItem.title = "搜索"
+        nav.pushViewController(host, animated: true)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         UserDefaults.standard.set("viewDidLoad", forKey: "btb.debug.root")
