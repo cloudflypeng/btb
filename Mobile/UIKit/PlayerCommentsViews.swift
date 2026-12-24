@@ -128,34 +128,78 @@ final class PlayerSkeletonBar: UIView {
 
 // MARK: - 评论头
 
-/// 评论头：「评论 1.2万」+ 右侧「最热 · 最新」排序菜单。
+/// 评论头：分区标题「评论」+ 右侧「全部 5046 ›」（系统蓝 15 + chevron.right 12）+ 排序菜单。
 final class PlayerCommentsHeaderView: UIView {
-    private let titleLabel = UILabel(text: "评论", font: AppleUI.font(AppleUI.Typeface.cardTitle), color: AppleUI.label)
+    private let titleLabel = UILabel(
+        text: "评论",
+        font: AppleUI.Semantic.sectionTitle,
+        color: AppleUI.Role.textPrimary
+    )
     private let sortButton = UIButton(type: .system)
+    private let allButton = UIControl()
+    private let allLabel = UILabel()
+    private let allChevron = UIImageView(image: UIImage(
+        systemName: "chevron.right",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+    ))
+
+    /// 「全部 N ›」：进入完整评论列表。
+    var onOpenAll: (() -> Void)?
 
     init(total: Int, sort: Int, onSort: @escaping (Int) -> Void) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
         sortButton.translatesAutoresizingMaskIntoConstraints = false
-        sortButton.setTitle(PlayerCopy.commentSortTitle, for: .normal)
-        sortButton.titleLabel?.font = AppleUI.font(AppleUI.Typeface.caption)
-        sortButton.setTitleColor(AppleUI.label3, for: .normal)
-        sortButton.contentHorizontalAlignment = .right
+        sortButton.setImage(
+            UIImage(
+                systemName: "arrow.up.arrow.down",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            ),
+            for: .normal
+        )
+        sortButton.tintColor = AppleUI.Role.textTertiary
         sortButton.showsMenuAsPrimaryAction = true
         sortButton.accessibilityLabel = PlayerCopy.commentSortLabel
-
-        addSubview(titleLabel)
         addSubview(sortButton)
 
+        allLabel.translatesAutoresizingMaskIntoConstraints = false
+        allLabel.font = AppleUI.Semantic.link
+        allLabel.textColor = AppleUI.Role.link
+        allLabel.isUserInteractionEnabled = false
+        allButton.addSubview(allLabel)
+
+        allChevron.translatesAutoresizingMaskIntoConstraints = false
+        allChevron.tintColor = AppleUI.Role.link
+        allChevron.contentMode = .center
+        allChevron.isUserInteractionEnabled = false
+        allButton.addSubview(allChevron)
+
+        allButton.addAction(UIAction { [weak self] _ in self?.onOpenAll?() }, for: .touchUpInside)
+        allButton.isAccessibilityElement = true
+        allButton.accessibilityTraits = .button
+        addSubview(allButton)
+
+        addSubview(titleLabel)
+
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 26),
+            heightAnchor.constraint(equalToConstant: 44),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            sortButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 8),
-            sortButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            allButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            allButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            allLabel.leadingAnchor.constraint(greaterThanOrEqualTo: allButton.leadingAnchor),
+            allLabel.trailingAnchor.constraint(equalTo: allChevron.leadingAnchor, constant: -3),
+            allLabel.centerYAnchor.constraint(equalTo: allButton.centerYAnchor),
+            allChevron.trailingAnchor.constraint(equalTo: allButton.trailingAnchor),
+            allChevron.centerYAnchor.constraint(equalTo: allButton.centerYAnchor),
+            allChevron.widthAnchor.constraint(equalToConstant: 12),
+
+            sortButton.trailingAnchor.constraint(equalTo: allButton.leadingAnchor, constant: -10),
             sortButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            sortButton.heightAnchor.constraint(equalToConstant: 26),
+            sortButton.widthAnchor.constraint(equalToConstant: 44),
+            sortButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
         update(total: total, sort: sort, onSort: onSort)
@@ -164,7 +208,8 @@ final class PlayerCommentsHeaderView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func update(total: Int, sort: Int, onSort: @escaping (Int) -> Void) {
-        titleLabel.text = total > 0 ? "评论 \(MobileFormat.count(total))" : "评论"
+        allLabel.text = "全部 \(MobileFormat.count(total))"
+        allButton.accessibilityLabel = "全部 \(MobileFormat.count(total)) 条评论"
         sortButton.menu = UIMenu(children: [
             UIAction(title: PlayerCopy.commentSortHot, state: sort == 0 ? .on : .off) { _ in onSort(0) },
             UIAction(title: PlayerCopy.commentSortLatest, state: sort == 1 ? .on : .off) { _ in onSort(1) },
@@ -307,7 +352,7 @@ final class PlayerCommentRowView: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let avatar = AvatarImageView(url: comment.avatarURL, size: 32)
+        let avatar = AvatarImageView(url: comment.avatarURL, size: 36)
         addSubview(avatar)
 
         let content = UIStackView()
@@ -317,15 +362,42 @@ final class PlayerCommentRowView: UIView {
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
 
-        // 作者 + 时间
+        // 头行：昵称 15 Semibold + 时间 13 灰（同行）+ 右侧点赞（图标 + 数字 13 灰）
         let header = UIStackView(arrangedSubviews: [
-            UILabel(text: comment.author, font: AppleUI.font(AppleUI.Typeface.caption), color: AppleUI.label2),
-            UILabel(text: comment.timeText, font: AppleUI.font(AppleUI.Typeface.meta), color: AppleUI.label3),
+            UILabel(
+                text: comment.author,
+                font: AppleUI.semanticFont(.subheadline, weight: .semibold),
+                color: AppleUI.Role.textPrimary
+            ),
+            UILabel(
+                text: comment.timeText,
+                font: AppleUI.font(AppleUI.Typeface.caption),
+                color: AppleUI.Role.textTertiary
+            ),
         ])
         header.axis = .horizontal
         header.alignment = .center
         header.spacing = 8
         content.addArrangedSubview(header)
+
+        // 右侧点赞：图标 + 数字（评论要横向比较，数字保留）
+        let like = PlayerCommentButton(
+            leadingImage: UIImage(
+                systemName: comment.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+            ),
+            text: MobileFormat.count(comment.likeCount),
+            font: AppleUI.font(AppleUI.Typeface.caption, numeric: true),
+            color: comment.isLiked ? AppleUI.Role.brand : AppleUI.Role.textTertiary,
+            spacing: 3,
+            minWidth: 44,
+            minHeight: 32
+        )
+        like.onTap = { [weak self] in self?.onLike?() }
+        like.isEnabled = isEnabled
+        like.accessibilityLabel = "点赞"
+        like.accessibilityValue = "\(comment.likeCount)"
+        header.addArrangedSubview(like)
 
         // 正文（最多 3 行；超过 40 字给「展开全文 / 收起全文」）
         let messageGroup = UIStackView()
@@ -335,7 +407,7 @@ final class PlayerCommentRowView: UIView {
         let message = UILabel(
             text: comment.message,
             font: AppleUI.font(AppleUI.Typeface.body),
-            color: AppleUI.label,
+            color: AppleUI.Role.textPrimary,
             lines: isExpanded ? 0 : 3
         )
         messageGroup.addArrangedSubview(message)
@@ -347,10 +419,10 @@ final class PlayerCommentRowView: UIView {
                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)
                 ),
                 font: AppleUI.font(AppleUI.Typeface.meta),
-                color: AppleUI.accent,
+                color: AppleUI.Role.link,
                 spacing: 4,
                 minWidth: 0,
-                minHeight: AppleUI.Metric.hitArea
+                minHeight: 28
             )
             expand.onTap = { [weak self] in self?.onToggleExpand?() }
             expand.accessibilityLabel = isExpanded ? PlayerCopy.commentCollapse : PlayerCopy.commentExpand
@@ -373,7 +445,7 @@ final class PlayerCommentRowView: UIView {
         NSLayoutConstraint.activate([
             avatar.leadingAnchor.constraint(equalTo: leadingAnchor),
             avatar.topAnchor.constraint(equalTo: topAnchor),
-            content.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10),
+            content.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: topAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -443,6 +515,7 @@ final class PlayerCommentRowView: UIView {
 
     // MARK: 页脚
 
+    /// 页脚：回复 / ⋯（点赞已移到头行右侧）。
     private func makeFooter(_ comment: VideoComment, isEnabled: Bool) -> UIView {
         let footer = UIStackView()
         footer.axis = .horizontal
@@ -452,9 +525,9 @@ final class PlayerCommentRowView: UIView {
         let reply = PlayerCommentButton(
             text: PlayerCopy.commentReply,
             font: AppleUI.font(AppleUI.Typeface.caption),
-            color: AppleUI.label3,
+            color: AppleUI.Role.textTertiary,
             minWidth: 44,
-            minHeight: 44
+            minHeight: 32
         )
         reply.onTap = { [weak self] in self?.onReply?() }
         reply.isEnabled = isEnabled
@@ -465,31 +538,13 @@ final class PlayerCommentRowView: UIView {
         spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         footer.addArrangedSubview(spacer)
 
-        let like = PlayerCommentButton(
-            leadingImage: UIImage(
-                systemName: comment.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
-            ),
-            text: MobileFormat.count(comment.likeCount),
-            font: AppleUI.font(AppleUI.Typeface.meta, numeric: true),
-            color: comment.isLiked ? AppleUI.accent : AppleUI.label3,
-            spacing: 3,
-            minWidth: 44,
-            minHeight: 44
-        )
-        like.onTap = { [weak self] in self?.onLike?() }
-        like.isEnabled = isEnabled
-        like.accessibilityLabel = "点赞"
-        like.accessibilityValue = "\(comment.likeCount)"
-        footer.addArrangedSubview(like)
-
         let more = UIButton(type: .system)
         more.translatesAutoresizingMaskIntoConstraints = false
         more.setImage(
             UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)),
             for: .normal
         )
-        more.tintColor = AppleUI.label3
+        more.tintColor = AppleUI.Role.textTertiary
         more.showsMenuAsPrimaryAction = true
         more.menu = makeMoreMenu()
         more.isEnabled = isEnabled
