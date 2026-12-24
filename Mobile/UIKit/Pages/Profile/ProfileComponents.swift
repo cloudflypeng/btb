@@ -132,7 +132,7 @@ final class ProfileGridCellControl: ActionControl {
         let iconHost = UIView()
         iconHost.translatesAutoresizingMaskIntoConstraints = false
         iconHost.isUserInteractionEnabled = false
-        iconHost.tintColor = BiliUI.blue
+        iconHost.tintColor = AppleUI.Role.brand
 
         switch icon {
         case .offline:
@@ -147,7 +147,7 @@ final class ProfileGridCellControl: ActionControl {
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 23, weight: .regular)
             ))
             star.translatesAutoresizingMaskIntoConstraints = false
-            star.tintColor = BiliUI.blue
+            star.tintColor = AppleUI.Role.brand
             star.contentMode = .scaleAspectFit
             iconHost.addSubview(star)
             NSLayoutConstraint.activate([
@@ -159,7 +159,7 @@ final class ProfileGridCellControl: ActionControl {
         }
 
         if let drawn = iconHost.subviews.first as? ProfileIconView {
-            drawn.tintColor = BiliUI.blue
+            drawn.tintColor = AppleUI.Role.brand
             NSLayoutConstraint.activate([
                 drawn.centerXAnchor.constraint(equalTo: iconHost.centerXAnchor),
                 drawn.centerYAnchor.constraint(equalTo: iconHost.centerYAnchor),
@@ -263,10 +263,8 @@ final class ProfileMessageRowControl: ActionControl {
     init(unreadCount: Int, onTap: @escaping () -> Void) {
         badge = ProfileUnreadBadgeView(count: unreadCount)
         super.init(pressScale: nil, haptic: true, onTap: onTap)
-        backgroundColor = AppleUI.card
-        layer.cornerRadius = AppleUI.Radius.group
-        layer.cornerCurve = .continuous
-        clipsToBounds = true
+        // 规格 §11：这一行不单独给底色，铺页面底色（浅 #FFFFFF / 深 #0F0F0F）。
+        backgroundColor = .clear
 
         let iconButton = UIButton(type: .custom)
         iconButton.translatesAutoresizingMaskIntoConstraints = false
@@ -355,7 +353,7 @@ final class ProfileSettingRowControl: ActionControl {
         clipsToBounds = true
 
         let gear = ProfileIconView(kind: .hexGear)
-        gear.tintColor = AppleUI.accent
+        gear.tintColor = AppleUI.Role.brand
 
         let label = UILabel(text: "设置", font: AppleUI.font(AppleUI.Typeface.body), color: AppleUI.label)
         label.isUserInteractionEnabled = false
