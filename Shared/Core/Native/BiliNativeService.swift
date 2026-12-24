@@ -158,10 +158,22 @@ actor BiliNativeService {
                 "ps": [String(p.int("ps", default: 20))],
             ])
         case "video.rank":
-            return try await endpoint("getRankApi", p, query: [
+            let ranked = try await endpoint("getRankApi", p, query: [
                 "rid": [String(p.int("rid", default: 0))],
                 "type": [p.string("type", default: "all")],
             ])
+            // Diagnostic: the ranking list's shape and size, so an empty
+            // ranking tab can be traced to the response instead of guessed.
+            if case .object(let root) = ranked {
+                let code = root["code"]?.intValue ?? -1
+                let data = root["data"]?.objectValue ?? [:]
+                let list = data["list"]?.arrayValue ?? []
+                let first = list.first?.objectValue ?? [:]
+                let owner = first["owner"]?.objectValue ?? [:]
+                let stat = first["stat"]?.objectValue ?? [:]
+                Self.diagLog.info("rank raw code=\(code, privacy: .public) list=\(list.count, privacy: .public) dataKeys=\(data.keys.sorted().joined(separator: ","), privacy: .public) itemKeys=\(first.keys.sorted().joined(separator: ","), privacy: .public) ownerKeys=\(owner.keys.sorted().joined(separator: ","), privacy: .public) statKeys=\(stat.keys.sorted().joined(separator: ","), privacy: .public)")
+            }
+            return ranked
         case "video.info":
             return try await endpoint("videoIntro", p, query: try videoIdentity(p))
         case "video.related":
