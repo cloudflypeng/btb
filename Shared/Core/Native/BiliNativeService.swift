@@ -38,8 +38,21 @@ actor BiliNativeService {
              "topic.square", "topic.feed", "topic.detail",
              "article.view", "article.info", "article.rank",
              "player.resolve", "player.progress",
+             "stream.start", "stream.stop",
              "danmaku.send", "danmaku.like", "danmaku.report", "danmaku.recall",
-             "video.weekly", "misc.music_detail":
+             "danmaku.seg", "danmaku.seg_raw",
+             "user.follow", "user.follow_search",
+             "reply.add", "reply.like", "reply.hate", "reply.report", "reply.delete", "reply.top",
+             "fav.add", "fav.remove", "video.triple",
+             "user.later.add", "user.later.del", "user.later.clear",
+             "history.delete", "history.clear", "history.pause", "history.status",
+             "msg.update_cursor", "player.videoshot", "video.subtitle_vtt",
+             "video.weekly", "misc.music_detail",
+             "live.following", "live.send_msg", "live.connect", "live.disconnect",
+             "live.play",
+             "auth.qr.generate", "auth.qr.poll",
+             "auth.sms.send", "auth.sms.login",
+             "auth.logout", "auth.accounts", "auth.account.use":
             return true
         default:
             return false
@@ -50,6 +63,37 @@ actor BiliNativeService {
     /// request is signed.
     func prepare() async {
         await client.prepare()
+    }
+
+    /// Whether the method only reads. A failed read can safely be retried by
+    /// the embedded core; a failed write must not be repeated.
+    nonisolated static func isReadOnly(_ method: String) -> Bool {
+        switch method {
+        case "core.ping", "core.version", "core.capabilities",
+             "video.recommend", "video.hot", "video.rank", "video.info",
+             "video.related", "video.relation", "video.tags", "video.online",
+             "video.ai_conclusion", "video.weekly",
+             "dynamic.feed", "dynamic.space", "dynamic.detail",
+             "user.me", "user.info", "user.stat", "user.card", "user.videos",
+             "user.history", "user.later", "user.followings", "user.followers",
+             "user.follow_tags", "user.follow_tag_members", "user.relation",
+             "user.folders", "user.sub_folders", "user.blacklist",
+             "user.follow_search",
+             "search.default", "search.all", "search.type", "search.suggest",
+             "search.trending", "search.hot",
+             "msg.unread", "msg.system", "msg.ats", "msg.replies", "msg.likes",
+             "reply.list", "reply.replies",
+             "fav.folders", "fav.all_folders", "fav.info", "fav.list",
+             "topic.square", "topic.feed", "topic.detail",
+             "article.view", "article.info", "article.rank",
+             "player.resolve", "player.videoshot", "video.subtitle_vtt",
+             "danmaku.seg", "danmaku.seg_raw",
+             "misc.music_detail",
+             "live.following", "live.connect", "live.disconnect":
+            return true
+        default:
+            return false
+        }
     }
 
     /// Runs one method. Throws `BiliNativeError.needsEmbeddedCore` when the
@@ -401,16 +445,70 @@ actor BiliNativeService {
         case "player.progress":
             return try await reportProgress(p)
 
+        case "stream.start":
+            return try await streamStart(p)
+        case "stream.stop":
+            return try await streamStop(p)
+
         // MARK: Danmaku
 
         case "danmaku.send":
             return try await sendDanmaku(p)
+        case "danmaku.seg":
+            return try await danmakuSeg(p)
+        case "danmaku.seg_raw":
+            return try await danmakuSegRaw(p)
         case "danmaku.like":
             return try await likeDanmaku(p)
         case "danmaku.report":
             return try await reportDanmaku(p)
         case "danmaku.recall":
             return try await recallDanmaku(p)
+
+        // MARK: Actions
+
+        case "user.follow":
+            return try await followUser(p)
+        case "user.follow_search":
+            return try await searchFollowings(p)
+        case "reply.add":
+            return try await addReply(p)
+        case "reply.like":
+            return try await replyAction(p, endpoint: "likeReply", actionKey: "action")
+        case "reply.hate":
+            return try await replyAction(p, endpoint: "hateReply", actionKey: "action")
+        case "reply.report":
+            return try await reportReply(p)
+        case "reply.delete":
+            return try await deleteReply(p)
+        case "reply.top":
+            return try await topReply(p)
+        case "fav.add":
+            return try await favBatch(p, adding: true)
+        case "fav.remove":
+            return try await favBatch(p, adding: false)
+        case "video.triple":
+            return try await tripleVideo(p)
+        case "user.later.add":
+            return try await addToLater(p)
+        case "user.later.del":
+            return try await removeFromLater(p)
+        case "user.later.clear":
+            return try await clearLater(p)
+        case "history.delete":
+            return try await deleteHistory(p)
+        case "history.clear":
+            return try await clearHistory(p)
+        case "history.pause":
+            return try await pauseHistory(p)
+        case "history.status":
+            return try await historyStatus(p)
+        case "msg.update_cursor":
+            return try await updateMessageCursor(p)
+        case "player.videoshot":
+            return try await videoShot(p)
+        case "video.subtitle_vtt":
+            return try await subtitleVTT(p)
 
         // MARK: Discover and misc
 
@@ -429,6 +527,36 @@ actor BiliNativeService {
                 "music_id": [musicID],
                 "relation_from": ["bgm_page"],
             ])
+
+        // MARK: Live
+
+        case "live.following":
+            return try await liveFollowing(p)
+        case "live.send_msg":
+            return try await liveSendMsg(p)
+        case "live.connect":
+            return try await liveConnect(p)
+        case "live.disconnect":
+            return try await liveDisconnect(p)
+        case "live.play":
+            return try await livePlay(p)
+
+        // MARK: Auth
+
+        case "auth.qr.generate":
+            return try await self.`auth.qr.generate`(p)
+        case "auth.qr.poll":
+            return try await self.`auth.qr.poll`(p)
+        case "auth.sms.send":
+            return try await self.`auth.sms.send`(p)
+        case "auth.sms.login":
+            return try await self.`auth.sms.login`(p)
+        case "auth.logout":
+            return try await self.`auth.logout`(p)
+        case "auth.accounts":
+            return try await self.`auth.accounts`(p)
+        case "auth.account.use":
+            return try await self.`auth.account.use`(p)
 
         default:
             throw BiliNativeError.needsEmbeddedCore("原生核心暂不支持 \(method)")
