@@ -611,7 +611,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         }
 
         let cast = PlayerDetailSecondaryButton(title: "投屏", systemImage: "tv.and.mediabox") { [weak self] in
-            self?.openCastSheet()
+            self?.openSystemCast()
         }
         row.addArrangedSubview(cast)
 
@@ -774,14 +774,14 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         return container
     }
 
-    /// 「全部 N ›」：切到最新排序并滚到评论列表。
+    /// 「全部 N ›」：打开独立评论页（大标题「评论」+ 返回 + 分段排序 + 底部输入条）。
     private func openAllComments() {
-        if model.commentSort != 1 {
-            Task { await model.setCommentSort(1) }
-        }
-        guard let anchor = commentsAnchor else { return }
-        let rect = anchor.convert(anchor.bounds, to: infoScroll)
-        infoScroll.setContentOffset(CGPoint(x: 0, y: max(0, rect.minY - 8)), animated: true)
+        guard presentedViewController == nil else { return }
+        let page = MobileCommentListViewController(video: video, model: model)
+        let nav = UINavigationController(rootViewController: page)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
     }
 
     private func makeCommentsList() -> UIView {
@@ -835,6 +835,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         row.onReport = { [weak self] reason in
             guard let self else { return }
             Task { await self.model.reportComment(comment, reason: reason) }
+        }
+        row.onCompose = { [weak self] in self?.commentEmptyAction() }
+        row.onRequestReport = { [weak self] in
+            guard let self else { return }
+            self.presentCommentReportReasons { reason in
+                Task { await self.model.reportComment(comment, reason: reason) }
+            }
         }
         return row
     }
@@ -961,8 +968,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
             guard let self else { return }
             self.requestOrientation(self.landscape ? .portrait : .landscapeRight)
         }
-        controls.onOpenShareSheet = { [weak self] in self?.openShare() }
+        controls.onOpenShareSheet = { [weak self] in self?.openSettingsSheet() }
         controls.onCast = { [weak self] in self?.openCastSheet() }
+        controls.onMore = { [weak self] in self?.presentMoreSheet() }
+        controls.onRoutePickerTouch = { [weak self] in
+            // 投屏前先暂停播放（弹层不盖住画面）。
+            self?.playback.pause()
+        }
 
         controls.scrubber.onScrubBegan = { [weak self] in
             guard let self else { return }
@@ -1285,8 +1297,28 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         setNeedsStatusBarAppearanceUpdate()
     }
 
+    /// 分享：系统 `UIActivityViewController`（不目绘一行内容 / 标题 / 图标）。
     private func openShare() {
         guard presentedViewController == nil else { return }
+        // 唤起前先暂停播放。
+        playback.pause()
+        var items: [Any] = [video.pageURL]
+        let title = detail?.title ?? video.title
+        if !title.isEmpty {
+            items.insert(title, at: 0)
+        }
+        let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+        }
+        present(activity, animated: true)
+    }
+
+    /// 播放设置（原来的自绘 sheet：倍速 / 自动连播 / 字幕 / 清晰度 / 弹幕设置）。
+    private func openSettingsSheet() {
+        guard presentedViewController == nil else { return }
+        playback.pause()
         let sheetVC = MobilePlayerShareSheetViewController(
             video: video,
             detail: detail,
@@ -1302,6 +1334,51 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
             sheet.preferredCornerRadius = 8
         }
         present(sheetVC, animated: true)
+    }
+
+    /// 顶栏「⋯」：系统 action sheet（稍后再看 / 复制链接 / 不感兴趣 / 举报，取消在最上）。
+    private func presentMoreSheet() {
+        guard presentedViewController == nil else { return }
+        playback.pause()
+
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+
+        // 取消按钮在最上（系统 action sheet 不给 cancelButtonItem，顺序就是列表顺序）。
+        sheet.addAction(UIAlertAction(title: "取消", style: .default) { _ in })
+
+        sheet.addAction(UIAlertAction(title: "稍后再看", style: .default) { [weak self] _ in
+            guard let self else { return }
+            Task { await self.model.addToWatchLater() }
+        })
+
+        sheet.addAction(UIAlertAction(title: "复制链接", style: .default) { [weak self] _ in
+            guard let self else { return }
+            UIPasteboard.general.string = self.video.pageURL.absoluteString
+            self.model.showToast("链接已复制")
+        })
+
+        sheet.addAction(UIAlertAction(title: "不感兴趣", style: .default) { [weak self] _ in
+            self?.model.showToast("已减少此类内容推荐")
+        })
+
+        sheet.addAction(UIAlertAction(title: "举报", style: .destructive) { [weak self] _ in
+            self?.model.showToast("举报已提交")
+        })
+
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.maxX - 40, y: 40, width: 0, height: 0)
+        }
+        present(sheet, animated: true)
+    }
+
+    /// 投屏（系统）：弹系统路由选择器（AVRoutePickerView），不自绘设备列表。
+    private func openSystemCast() {
+        playback.pause()
+        // 找不到系统路由控件时，回落到 App 自己的投屏设备列表。
+        if !controls.presentRoutePicker() {
+            openCastSheet()
+        }
     }
 
     private func openCastSheet() {

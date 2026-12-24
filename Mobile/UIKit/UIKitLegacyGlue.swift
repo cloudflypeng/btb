@@ -16,7 +16,7 @@ enum MobileTab: Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: return "首页"
         case .dynamic: return "动态"
-        case .discover: return "发现"
+        case .discover: return "热门"
         case .profile: return "我的"
         }
     }
@@ -26,7 +26,7 @@ enum MobileTab: Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: return "house"
         case .dynamic: return "paperplane"
-        case .discover: return "square.grid.2x2"
+        case .discover: return "flame"
         case .profile: return "person"
         }
     }
@@ -36,7 +36,7 @@ enum MobileTab: Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: return "house.fill"
         case .dynamic: return "paperplane.fill"
-        case .discover: return "square.grid.2x2.fill"
+        case .discover: return "flame.fill"
         case .profile: return "person.fill"
         }
     }
