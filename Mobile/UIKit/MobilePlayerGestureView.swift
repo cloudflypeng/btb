@@ -363,18 +363,9 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
         let horizontal = dx > dy * Self.horizontalRatio
         if horizontal {
             if startPoint.x <= Self.edgeBackZone {
-                // 左缘 20pt 带内：向左拖 → 返回上一级（优先于拖动进度）。
-                if translation.x < 0 {
-                    mode = .edgeBack
-                    hudModel?.showLevel(MobilePlayerHUD(
-                        kind: .edge,
-                        icon: "arrow.left",
-                        text: "继续左滑返回"
-                    ))
-                    return
-                }
-                // 横屏左缘右滑退出（原有行为）。
+                // 左缘 20pt 带内：优先判为返回，不当作拖动进度。
                 if allowsEdgeDismiss, translation.x > 0 {
+                    // 横屏保留原有的「左缘右滑退出」。
                     mode = .edgeDismiss
                     hudModel?.showLevel(MobilePlayerHUD(
                         kind: .edge,
@@ -383,6 +374,14 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
                     ))
                     return
                 }
+                // 竖屏：带内拖动即返回上一级（系统返回手势同款：左缘往右滑）。
+                mode = .edgeBack
+                hudModel?.showLevel(MobilePlayerHUD(
+                    kind: .edge,
+                    icon: "arrow.left",
+                    text: translation.x < 0 ? "继续左滑返回" : "继续右滑返回"
+                ))
+                return
             }
             mode = .seek
             startValue = playback.currentTime
@@ -437,11 +436,12 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
                 text: progress >= 1 ? "松手退出" : "继续右滑退出"
             ))
         case .edgeBack:
-            let progress = min(max(-translation.x / Self.edgeBackDistance, 0), 1)
+            let travel = translation.x > 0 ? translation.x : -translation.x
+            let progress = min(max(travel / Self.edgeBackDistance, 0), 1)
             hudModel?.showLevel(MobilePlayerHUD(
                 kind: .edge,
                 icon: "arrow.left",
-                text: progress >= 1 ? "松手返回" : "继续左滑返回"
+                text: progress >= 1 ? "松手返回" : (translation.x < 0 ? "继续左滑返回" : "继续右滑返回")
             ))
         case .none:
             break
@@ -468,8 +468,8 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
             }
         case .edgeBack:
             hudModel?.clearHUD()
-            // 松手时左滑超过 60pt（或预测位移更大）→ 返回上一级。
-            let travel = -translation.x
+            // 松手时在带内拖动超过 60pt → 返回上一级。
+            let travel = abs(translation.x)
             if !cancelled, travel > Self.edgeBackDistance {
                 MobileHaptics.light()
                 onEdgeBack?()

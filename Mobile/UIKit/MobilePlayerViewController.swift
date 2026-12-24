@@ -1219,8 +1219,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         gestureView.onDoubleTap = { [weak self] zone in self?.handleDoubleTap(zone) }
         gestureView.onDismissPull = { [weak self] pull in self?.handleDismissPull(pull) }
         gestureView.onDismissResult = { [weak self] committed in self?.handleDismissResult(committed) }
-        // 左缘 20pt 起手左滑 → 返回上一级（与返回按钮同一条路径）。
-        gestureView.onEdgeBack = { [weak self] in self?.close() }
+        // 左缘 20pt 带内拖动 → 返回上一级（与返回按钮同一条路径）。
+        gestureView.onEdgeBack = { [weak self] in self?.handleEdgeBack() }
         gestureView.onPinch = { [weak self] magnification in self?.handlePinch(magnification) }
 
         hudModel.onChange = { [weak self] in
@@ -1480,6 +1480,11 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
     }
 
     // MARK: - 关闭 / 全屏 / 分享 / 投屏
+
+    /// 左缘返回手势：直接回到上一级（不留在画中画）。
+    private func handleEdgeBack() {
+        finishDismiss(stopPlayback: true)
+    }
 
     private func close() {
         // 还在播：交给系统画中画（和 SwiftUI 版一致），能起 PiP 就起。
