@@ -8,8 +8,8 @@ import Foundation
 /// result keeps the shape the Go core returned, so the app's decoding stays
 /// untouched.
 actor BiliNativeService {
-    private let client: BiliClient
-    private let credentials: BiliCredentialStore
+    let client: BiliClient
+    let credentials: BiliCredentialStore
 
     init(client: BiliClient, credentials: BiliCredentialStore) {
         self.client = client
@@ -37,6 +37,8 @@ actor BiliNativeService {
              "fav.folders", "fav.all_folders", "fav.info", "fav.list",
              "topic.square", "topic.feed", "topic.detail",
              "article.view", "article.info", "article.rank",
+             "player.resolve", "player.progress",
+             "danmaku.send", "danmaku.like", "danmaku.report", "danmaku.recall",
              "video.weekly", "misc.music_detail":
             return true
         default:
@@ -392,6 +394,24 @@ actor BiliNativeService {
                 sign: "wbi"
             )
 
+        // MARK: Playback
+
+        case "player.resolve":
+            return try await resolvePlayer(p)
+        case "player.progress":
+            return try await reportProgress(p)
+
+        // MARK: Danmaku
+
+        case "danmaku.send":
+            return try await sendDanmaku(p)
+        case "danmaku.like":
+            return try await likeDanmaku(p)
+        case "danmaku.report":
+            return try await reportDanmaku(p)
+        case "danmaku.recall":
+            return try await recallDanmaku(p)
+
         // MARK: Discover and misc
 
         case "video.weekly":
@@ -418,7 +438,7 @@ actor BiliNativeService {
     // MARK: - Shared helpers
 
     /// Calls one endpoint from the registry.
-    private func endpoint(
+    func endpoint(
         _ name: String,
         _ params: BiliParams,
         method: String = "GET",
@@ -436,7 +456,7 @@ actor BiliNativeService {
     }
 
     /// The video identity (`bvid` or `aid`) the endpoint needs.
-    private func videoIdentity(_ p: BiliParams) throws -> [String: [String]] {
+    func videoIdentity(_ p: BiliParams) throws -> [String: [String]] {
         let bvid = p.string("bvid")
         if !bvid.isEmpty {
             return ["bvid": [bvid]]
@@ -448,7 +468,7 @@ actor BiliNativeService {
     }
 
     /// The video id, resolving a `bvid` into an `aid` when needed.
-    private func requireAid(_ p: BiliParams) async throws -> Int64? {
+    func requireAid(_ p: BiliParams) async throws -> Int64? {
         if let aid = p.id("aid"), aid > 0 {
             return aid
         }
