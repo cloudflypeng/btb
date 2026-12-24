@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The native implementation of the core's read-only methods.
 ///
@@ -10,12 +11,23 @@ import Foundation
 actor BiliNativeService {
     let client: BiliClient
     let credentials: BiliCredentialStore
+    /// The native download manager (the Go core's `downloads` manager).
+    let downloads: BiliDownloadManager
+    /// The renderer session driven by the native cast client. A session that
+    /// was started by the embedded core stays there: every native session
+    /// lookup that misses raises `needsEmbeddedCore`.
+    var activeCastSession: BiliCastSession?
 
-    init(client: BiliClient, credentials: BiliCredentialStore) {
+    init(client: BiliClient, credentials: BiliCredentialStore, dataDirectory: URL) {
         self.client = client
         self.credentials = credentials
+        self.downloads = BiliDownloadManager(
+            client: client,
+            directory: dataDirectory.appendingPathComponent("downloads", isDirectory: true)
+        )
     }
 
+    static let diagLog = Logger(subsystem: "com.cloudflypeng.btb.mobile", category: "core")
     static let version = "0.5.0-native"
 
     /// Whether this service knows the method.
@@ -52,11 +64,21 @@ actor BiliNativeService {
              "live.play",
              "auth.qr.generate", "auth.qr.poll",
              "auth.sms.send", "auth.sms.login",
-             "auth.logout", "auth.accounts", "auth.account.use":
+             "auth.logout", "auth.accounts", "auth.account.use",
+             "cast.discover", "cast.play", "cast.stop", "cast.status",
+             "download.start", "download.list", "download.status",
+             "download.pause", "download.resume", "download.remove",
+             "download.url", "download.config":
             return true
         default:
             return false
         }
+    }
+
+    /// The event stream of the native background work (downloads). The
+    /// transport merges it with the embedded core's stream.
+    func nativeEventStream() async -> AsyncStream<CoreEvent> {
+        await BiliNativeEventHub.shared.events()
     }
 
     /// Prepares the service: it fetches the WBI signing key once so the first
@@ -89,7 +111,9 @@ actor BiliNativeService {
              "player.resolve", "player.videoshot", "video.subtitle_vtt",
              "danmaku.seg", "danmaku.seg_raw",
              "misc.music_detail",
-             "live.following", "live.connect", "live.disconnect":
+             "live.following", "live.connect", "live.disconnect",
+             "cast.discover", "cast.status",
+             "download.list", "download.status", "download.url", "download.config":
             return true
         default:
             return false
@@ -541,6 +565,36 @@ actor BiliNativeService {
         case "live.play":
             return try await livePlay(p)
 
+        // MARK: Cast
+
+        case "cast.discover":
+            return try await castDiscover(p)
+        case "cast.play":
+            return try await castPlay(p)
+        case "cast.stop":
+            return try await castStop(p)
+        case "cast.status":
+            return try await castStatus(p)
+
+        // MARK: Download
+
+        case "download.start":
+            return try await downloadStart(p)
+        case "download.list":
+            return try await downloadList(p)
+        case "download.status":
+            return try await downloadStatus(p)
+        case "download.pause":
+            return try await downloadPause(p)
+        case "download.resume":
+            return try await downloadResume(p)
+        case "download.remove":
+            return try await downloadRemove(p)
+        case "download.url":
+            return try await downloadURL(p)
+        case "download.config":
+            return try await downloadConfig(p)
+
         // MARK: Auth
 
         case "auth.qr.generate":
@@ -669,7 +723,17 @@ actor BiliNativeService {
                 "fresh_type": ["4"],
             ]
         }
-        return try await endpoint("recommendListWeb", p, query: query)
+        let value = try await endpoint("recommendListWeb", p, query: query)
+        // Diagnostic: the home feed's shape and size, so an empty home can
+        // be traced to the response instead of guessed at.
+        if case .object(let root) = value {
+            let code = root["code"]?.intValue ?? -1
+            let data = root["data"]?.objectValue ?? [:]
+            let items = data["item"]?.arrayValue ?? []
+            let first = items.first?.objectValue ?? [:]
+            Self.diagLog.info("recommend raw code=\(code, privacy: .public) items=\(items.count, privacy: .public) itemKeys=\(first.keys.sorted().joined(separator: ","), privacy: .public) ownerKeys=\((first["owner"]?.objectValue ?? [:]).keys.sorted().joined(separator: ","), privacy: .public)")
+        }
+        return value
     }
 
     private func videoRelation(_ p: BiliParams) async throws -> JSONValue {

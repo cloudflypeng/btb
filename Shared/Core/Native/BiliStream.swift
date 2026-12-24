@@ -61,23 +61,34 @@ struct BiliStreamSession: Sendable {
 // MARK: - playurl response decoding
 
 /// The Go `playURLPayload` / `dashStream` / `segmentBase` wire shapes.
-private struct BiliPlayURLPayload: Decodable {
+struct BiliPlayURLPayload: Decodable {
     let code: Int
     let message: String
     let data: BiliPlayURLData?
 }
 
-private struct BiliPlayURLData: Decodable {
+struct BiliPlayURLData: Decodable {
     let timelength: Int64
     let dash: BiliDashPayload?
+
+    enum CodingKeys: String, CodingKey {
+        case timelength, dash
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Go decodes a missing `timelength` as 0.
+        timelength = try container.decodeIfPresent(Int64.self, forKey: .timelength) ?? 0
+        dash = try container.decodeIfPresent(BiliDashPayload.self, forKey: .dash)
+    }
 }
 
-private struct BiliDashPayload: Decodable {
+struct BiliDashPayload: Decodable {
     let video: [BiliDashStream]?
     let audio: [BiliDashStream]?
 }
 
-private struct BiliDashSegmentBase: Decodable {
+struct BiliDashSegmentBase: Decodable {
     let initialization: String
     let indexRange: String
     let indexRangeCamel: String
@@ -102,7 +113,7 @@ private struct BiliDashSegmentBase: Decodable {
     }
 }
 
-private struct BiliDashStream: Decodable {
+struct BiliDashStream: Decodable {
     let id: Int
     let codecID: Int
     let codecs: String
@@ -227,7 +238,7 @@ private func biliIsAACStream(_ stream: BiliDashStream) -> Bool {
     }
 }
 
-private func biliChooseVideoStream(_ streams: [BiliDashStream], qn: Int64, codec rawCodec: String) -> BiliStreamSource? {
+func biliChooseVideoStream(_ streams: [BiliDashStream], qn: Int64, codec rawCodec: String) -> BiliStreamSource? {
     let codec = rawCodec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().isEmpty
         ? "hevc"
         : rawCodec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -269,7 +280,7 @@ private func biliChooseVideoStream(_ streams: [BiliDashStream], qn: Int64, codec
     return biliToStreamSource(chosen)
 }
 
-private func biliChooseAudioStream(_ streams: [BiliDashStream], audioID: Int64) -> BiliStreamSource? {
+func biliChooseAudioStream(_ streams: [BiliDashStream], audioID: Int64) -> BiliStreamSource? {
     var chosen: BiliDashStream?
     for stream in streams {
         guard !biliStreamURLs(stream).isEmpty, biliStreamRanges(stream) != nil else { continue }
@@ -313,7 +324,7 @@ private func biliBE64(_ bytes: [UInt8], _ offset: Int) -> UInt64 {
     (UInt64(biliBE32(bytes, offset)) << 32) | UInt64(biliBE32(bytes, offset + 4))
 }
 
-private func biliParseSIDX(_ data: Data, indexStart: Int64) throws -> [BiliHLSegment] {
+func biliParseSIDX(_ data: Data, indexStart: Int64) throws -> [BiliHLSegment] {
     let bytes = [UInt8](data)
     var offset = 0
     while offset + 8 <= bytes.count {
@@ -431,7 +442,7 @@ private func biliSprintf(_ format: String, _ args: CVarArg...) -> String {
     String(format: format, locale: Locale(identifier: "en_US_POSIX"), arguments: args)
 }
 
-private func biliMediaPlaylist(
+func biliMediaPlaylist(
     _ segments: [BiliHLSegment],
     mediaName: String,
     initName: String
@@ -482,7 +493,7 @@ private func biliTrackBitrates(_ track: BiliStreamTrack?) -> (peak: Int64, avera
     return (peak, average)
 }
 
-private func biliMasterPlaylist(_ video: BiliStreamTrack, audio: BiliStreamTrack?) -> String {
+func biliMasterPlaylist(_ video: BiliStreamTrack, audio: BiliStreamTrack?) -> String {
     var text = ""
     text += "#EXTM3U\n"
     text += "#EXT-X-VERSION:7\n"
@@ -534,7 +545,10 @@ private func biliMasterPlaylist(_ video: BiliStreamTrack, audio: BiliStreamTrack
 
 /// A `URLSession` dedicated to bilivideo range requests. `URLSession` is
 /// `@unchecked Sendable` on Darwin, so the box keeps the shared client simple.
-private final class BiliStreamUpstream: @unchecked Sendable {
+final class BiliStreamUpstream: @unchecked Sendable {
+    /// One shared client for the range requests of streams and downloads.
+    static let shared = BiliStreamUpstream()
+
     let session: URLSession
 
     init() {

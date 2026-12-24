@@ -40,6 +40,11 @@ final class NativeCoreTransport: CoreTransport, @unchecked Sendable {
                     continuation.yield(event)
                 }
             }
+            Task {
+                for await event in await native.nativeEventStream() {
+                    continuation.yield(event)
+                }
+            }
         }
     }
 
@@ -47,7 +52,7 @@ final class NativeCoreTransport: CoreTransport, @unchecked Sendable {
     static func make(fallback: any CoreTransport, dataDirectory: URL) -> NativeCoreTransport {
         let store = BiliCredentialStore(dataDirectory: dataDirectory)
         let client = BiliClient(credentials: store, dataDirectory: dataDirectory)
-        let service = BiliNativeService(client: client, credentials: store)
+        let service = BiliNativeService(client: client, credentials: store, dataDirectory: dataDirectory)
         return NativeCoreTransport(fallback: fallback, native: service)
     }
 
