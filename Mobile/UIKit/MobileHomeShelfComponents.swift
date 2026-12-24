@@ -411,16 +411,19 @@ enum ShelfLayout {
 final class HeroSlideView: UIView {
     /// 封面高度相对宽度的比例。
     static let artworkRatio: CGFloat = 9.0 / 16.0
-    /// 按钮行：上间距 12 + 按钮高 40 + 下间距 12。
-    private static let controlsHeight: CGFloat = 64
+    /// 画面下方的文字块：上间距 12 + 标题（最多 2 行，22 粗）+ 4 + 上下文 + 12。
+    private static let textBlockHeight: CGFloat = 12 + 52 + 4 + 18 + 12
 
     /// Hero 单页总高（分页点另占一个 section）。
     static func totalHeight(forWidth width: CGFloat) -> CGFloat {
-        width * artworkRatio + controlsHeight
+        width * artworkRatio + textBlockHeight
     }
 
     private let artwork = UIView()
-    private let bottomGradient = CAGradientLayer()
+    /// 封面底缘的模糊渐隐，过渡到页面底色。
+    private let blurFade = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let blurMask = CAGradientLayer()
+    private let edgeFade = CAGradientLayer()
 
     init(entry: MobileHomeEntry, onPlay: @escaping () -> Void, onMore: @escaping () -> Void) {
         super.init(frame: .zero)
@@ -428,7 +431,7 @@ final class HeroSlideView: UIView {
         backgroundColor = .clear
         clipsToBounds = true
 
-        // 封面：16:9 全宽出血，不圆角。
+        // 封面：16:9 全宽出血，不圆角，画面上不放任何文字和遮罩。
         artwork.translatesAutoresizingMaskIntoConstraints = false
         artwork.backgroundColor = AppleUI.Role.surface3
         artwork.clipsToBounds = true
@@ -438,31 +441,41 @@ final class HeroSlideView: UIView {
         image.setImage(url: entry.video.coverURL)
         artwork.addFilling(image)
 
-        // 底部 90pt 深色渐变：顶边透明 → 45% 高度处 .45 → 底边 .8（只从底部往上渐隐）。
-        bottomGradient.colors = [
-            UIColor.black.withAlphaComponent(0.8).cgColor,
-            UIColor.black.withAlphaComponent(0.45).cgColor,
-            UIColor.black.withAlphaComponent(0).cgColor,
+        // 封面底缘的模糊渐隐：越靠下越糊，最底边再往页面底色过渡。
+        blurFade.translatesAutoresizingMaskIntoConstraints = false
+        blurFade.isUserInteractionEnabled = false
+        blurFade.clipsToBounds = true
+        blurMask.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.black.cgColor,
         ]
-        bottomGradient.locations = [0, 0.45, 1]
-        bottomGradient.startPoint = CGPoint(x: 0.5, y: 1)
-        bottomGradient.endPoint = CGPoint(x: 0.5, y: 0)
-        artwork.layer.addSublayer(bottomGradient)
+        blurMask.locations = [0, 0.55, 1]
+        blurMask.startPoint = CGPoint(x: 0.5, y: 0)
+        blurMask.endPoint = CGPoint(x: 0.5, y: 1)
+        blurFade.layer.mask = blurMask
+        artwork.addSubview(blurFade)
 
-        // 标题（白字 + 轻投影，最多 2 行）
+        edgeFade.colors = [
+            AppleUI.bg.withAlphaComponent(0).cgColor,
+            AppleUI.bg.withAlphaComponent(0.85).cgColor,
+            AppleUI.bg.cgColor,
+        ]
+        edgeFade.locations = [0, 0.6, 1]
+        edgeFade.startPoint = CGPoint(x: 0.5, y: 0)
+        edgeFade.endPoint = CGPoint(x: 0.5, y: 1)
+        artwork.layer.addSublayer(edgeFade)
+
+        // 标题：22 粗，最多 2 行，放在画面下方。
         let title = UILabel(
             text: entry.video.title,
-            font: AppleUI.Semantic.heroTitle,
-            color: .white,
+            font: AppleUI.semanticFont(.title2, weight: .bold),
+            color: AppleUI.label,
             lines: 2
         )
         title.lineBreakMode = .byTruncatingTail
         title.isUserInteractionEnabled = false
-        title.layer.shadowColor = UIColor.black.cgColor
-        title.layer.shadowOpacity = 0.45
-        title.layer.shadowRadius = 3
-        title.layer.shadowOffset = CGSize(width: 0, height: 1)
-        artwork.addSubview(title)
+        addSubview(title)
 
         // 上下文：UP 名 · 多久前
         let owner = entry.video.ownerName.isEmpty ? "未知 UP 主" : entry.video.ownerName
@@ -470,21 +483,11 @@ final class HeroSlideView: UIView {
         let context = UILabel(
             text: ago.isEmpty ? owner : "\(owner) · \(ago)",
             font: AppleUI.Semantic.meta,
-            color: UIColor.white.withAlphaComponent(0.82)
+            color: AppleUI.label2
         )
         context.lineBreakMode = .byTruncatingTail
         context.isUserInteractionEnabled = false
-        context.layer.shadowColor = UIColor.black.cgColor
-        context.layer.shadowOpacity = 0.4
-        context.layer.shadowRadius = 2
-        context.layer.shadowOffset = CGSize(width: 0, height: 1)
-        artwork.addSubview(context)
-
-        let play = HeroPlayButton(title: "播放") { onPlay() }
-        addSubview(play)
-
-        let more = HeroMoreButton { onMore() }
-        addSubview(more)
+        addSubview(context)
 
         NSLayoutConstraint.activate([
             artwork.topAnchor.constraint(equalTo: topAnchor),
@@ -492,24 +495,21 @@ final class HeroSlideView: UIView {
             artwork.trailingAnchor.constraint(equalTo: trailingAnchor),
             artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: Self.artworkRatio),
 
-            title.leadingAnchor.constraint(equalTo: artwork.leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            title.trailingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: -AppleUI.Metric.pageMargin),
-            title.bottomAnchor.constraint(equalTo: context.topAnchor, constant: -4),
-            title.heightAnchor.constraint(lessThanOrEqualToConstant: 56),
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 12),
+            title.heightAnchor.constraint(lessThanOrEqualToConstant: 52),
 
-            context.leadingAnchor.constraint(equalTo: artwork.leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            context.trailingAnchor.constraint(lessThanOrEqualTo: artwork.trailingAnchor, constant: -AppleUI.Metric.pageMargin),
-            context.bottomAnchor.constraint(equalTo: artwork.bottomAnchor, constant: -12),
+            context.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            context.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            context.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
 
-            play.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            play.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 12),
-            play.heightAnchor.constraint(equalToConstant: 40),
-            play.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            context.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
 
-            more.leadingAnchor.constraint(equalTo: play.trailingAnchor, constant: 10),
-            more.centerYAnchor.constraint(equalTo: play.centerYAnchor),
-            more.heightAnchor.constraint(equalToConstant: 40),
-            more.widthAnchor.constraint(equalToConstant: 40),
+            blurFade.leadingAnchor.constraint(equalTo: artwork.leadingAnchor),
+            blurFade.trailingAnchor.constraint(equalTo: artwork.trailingAnchor),
+            blurFade.bottomAnchor.constraint(equalTo: artwork.bottomAnchor),
+            blurFade.heightAnchor.constraint(equalToConstant: 72),
         ])
 
         isAccessibilityElement = false
@@ -519,14 +519,17 @@ final class HeroSlideView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // 遮罩最多盖住画面 42%，不压封面的美术字。
-        let band = min(90, artwork.bounds.height * 0.42)
-        bottomGradient.frame = CGRect(
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        blurMask.frame = blurFade.bounds
+        let band: CGFloat = 48
+        edgeFade.frame = CGRect(
             x: 0,
             y: artwork.bounds.height - band,
             width: artwork.bounds.width,
             height: band
         )
+        CATransaction.commit()
     }
 }
 
