@@ -365,6 +365,8 @@ final class AppModel {
     var photoSavingIDs: Set<String> = []
 
     var favoriteFolders: [FavFolder] = []
+    /// 收藏夹卡片的叠层封面：按收藏夹 id 缓存，第 1 条是收藏夹内最新一条视频的封面。
+    var favoriteFolderPreviews: [Int64: [URL]] = [:]
     var isLoadingPlaylists = false
     var playlistsError: String?
     var selectedFolder: FavFolder?
