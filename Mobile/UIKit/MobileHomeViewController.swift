@@ -406,6 +406,9 @@ final class MobileHomeViewController: UIViewController {
 
     private func applyModel() {
         applyAvatar(url: model.activeAccount?.avatarURL)
+        // model.videos 是 core 启动后异步填进来的，晚到时要让推荐货架跟着刷新；
+        // 只在 loadAll 里取一次快照会和它赛跑，推荐永远是空的。
+        shelves.applyRecommend(model: model)
         applyHero()
         applyShelves()
 
