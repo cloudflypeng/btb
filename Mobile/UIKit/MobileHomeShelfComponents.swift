@@ -516,10 +516,12 @@ final class HeroSlideView: UIView {
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
             title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
             title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 10),
+            title.heightAnchor.constraint(equalToConstant: Self.titleHeight(for: entry.video.title, width: UIScreen.main.bounds.width)),
 
             context.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             context.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
             context.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
+            context.heightAnchor.constraint(equalToConstant: 18),
 
             context.bottomAnchor.constraint(equalTo: bottomAnchor),
 
