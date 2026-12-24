@@ -135,11 +135,22 @@ actor BiliClient {
             let mixin = try await signingKey()
             BiliSigner.wbiSign(&queryValues, mixin: mixin)
         }
+        var formValues = spec.form
+        if let form = formValues,
+           spec.method.uppercased() == "POST",
+           credential.loggedIn,
+           spec.base != "app",
+           spec.base != "passport",
+           form["csrf"] == nil,
+           !credential.csrf.isEmpty {
+            formValues = form
+            formValues?["csrf"] = [credential.csrf]
+        }
 
         var request = URLRequest(url: try Self.buildURL(spec: spec, query: queryValues))
         request.httpMethod = spec.method.uppercased()
 
-        if let form = spec.form {
+        if let form = formValues {
             request.httpBody = Data(BiliSigner.queryString(form).utf8)
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         } else if let json = spec.json {
