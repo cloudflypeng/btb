@@ -18,6 +18,8 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
     private var commentsSignature = "\u{0}"
     private var commentsFooter: InfiniteFooterView?
     private var commentLoadInFlight = false
+    /// 已展开全文的评论 id（与播放页评论区一致：正文 3 行 + 展开全文）。
+    private var expandedCommentIDs = Set<Int64>()
 
     // MARK: 视图
 
@@ -45,7 +47,7 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = AppThemeUI.background
+        view.backgroundColor = AppleUI.Role.background
         navigationItem.title = "动态"
         navigationItem.largeTitleDisplayMode = .never
         buildUI()
@@ -93,8 +95,15 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
         commentsHost.spacing = 14
         commentsHost.translatesAutoresizingMaskIntoConstraints = false
 
+        // 详情卡自带页边 20 + 通栏发丝线，所以卡片宿主通栏；评论区外面包一层 20 页边。
+        let commentsWrapper = UIView()
+        commentsWrapper.translatesAutoresizingMaskIntoConstraints = false
+        commentsWrapper.addFilling(
+            commentsHost,
+            insets: UIEdgeInsets(top: 0, left: AppleUI.Metric.pageMargin, bottom: 0, right: AppleUI.Metric.pageMargin)
+        )
         contentStack.addArrangedSubview(cardHost)
-        contentStack.addArrangedSubview(commentsHost)
+        contentStack.addArrangedSubview(commentsWrapper)
 
         buildComposer()
         view.addSubview(composer)
@@ -105,10 +114,10 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: composer.topAnchor),
 
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 14),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 14),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -14),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -28),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -84),
 
             composer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -125,16 +134,16 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
         composer.addFilling(blur)
 
         textContainer.translatesAutoresizingMaskIntoConstraints = false
-        textContainer.backgroundColor = AppThemeUI.chip
+        textContainer.backgroundColor = AppleUI.Role.surface2
         textContainer.layer.cornerRadius = 18
         textContainer.layer.cornerCurve = .continuous
         textContainer.clipsToBounds = true
 
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.backgroundColor = .clear
-        textView.font = .systemFont(ofSize: 13.5)
-        textView.textColor = AppThemeUI.text
-        textView.tintColor = AppThemeUI.brand
+        textView.font = AppleUI.font(AppleUI.Typeface.body)
+        textView.textColor = AppleUI.Role.textPrimary
+        textView.tintColor = AppleUI.Role.brand
         textView.isScrollEnabled = false
         textView.isEditable = true
         textView.textContainerInset = UIEdgeInsets(top: 9, left: 14, bottom: 9, right: 14)
@@ -154,8 +163,8 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
 
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.text = "发一条友善的评论"
-        placeholderLabel.font = .systemFont(ofSize: 13.5)
-        placeholderLabel.textColor = AppThemeUI.placeholder
+        placeholderLabel.font = AppleUI.font(AppleUI.Typeface.body)
+        placeholderLabel.textColor = AppleUI.Role.textTertiary
         placeholderLabel.isUserInteractionEnabled = false
         textContainer.addSubview(placeholderLabel)
         NSLayoutConstraint.activate([
@@ -181,8 +190,8 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: 8),
             row.bottomAnchor.constraint(equalTo: blur.contentView.bottomAnchor, constant: -8),
-            row.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor, constant: -14),
+            row.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            row.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor, constant: -AppleUI.Metric.pageMargin),
         ])
         updateSendState()
     }
@@ -265,13 +274,17 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
         header.alignment = .center
         header.spacing = 6
         header.translatesAutoresizingMaskIntoConstraints = false
-        let title = UILabel(text: "评论", font: .systemFont(ofSize: 17, weight: .bold), color: AppThemeUI.text)
+        let title = UILabel(
+            text: "评论",
+            font: AppleUI.Semantic.sectionTitle,
+            color: AppleUI.Role.textPrimary
+        )
         header.addArrangedSubview(title)
         if model.dynamicCommentTotal > 0 {
             header.addArrangedSubview(UILabel(
                 text: MobileFormat.count(model.dynamicCommentTotal),
-                font: .systemFont(ofSize: 12),
-                color: AppThemeUI.secondary
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textSecondary
             ))
         }
         let headerSpacer = UIView()
@@ -282,8 +295,8 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
         if card.commentType <= 0 {
             commentsHost.addArrangedSubview(UILabel(
                 text: "该动态暂不支持评论",
-                font: .systemFont(ofSize: 13),
-                color: AppThemeUI.tertiary
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textTertiary
             ))
             return
         }
@@ -308,8 +321,8 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
             let text = model.dynamicCommentsError ?? (model.hasAccount ? "还没有评论" : "登录后查看评论")
             let label = UILabel(
                 text: text,
-                font: .systemFont(ofSize: 13),
-                color: AppThemeUI.tertiary,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textTertiary,
                 lines: 0,
                 alignment: .center
             )
@@ -341,110 +354,39 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
         commentsHost.addArrangedSubview(list)
     }
 
+    /// 评论行：直接复用播放页已重做的 `PlayerCommentRowView`（头像 36 / 昵称 15 Semibold /
+    /// 正文 3 行 + 展开全文 / 楼中楼预览 / 回复 · ⋯），两处评论区保持同一套卡片语言。
     private func makeCommentRow(_ comment: VideoComment, card: DynamicCard) -> UIView {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.alignment = .top
-        row.spacing = 10
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let avatar = AvatarImageView(url: comment.avatarURL, size: 30)
-        avatar.setContentHuggingPriority(.required, for: .horizontal)
-        avatar.setContentCompressionResistancePriority(.required, for: .horizontal)
-        row.addArrangedSubview(avatar)
-
-        let info = UIStackView()
-        info.axis = .vertical
-        info.alignment = .fill
-        info.spacing = 5
-        info.translatesAutoresizingMaskIntoConstraints = false
-        info.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let head = UIStackView()
-        head.axis = .horizontal
-        head.alignment = .center
-        head.spacing = 6
-        head.translatesAutoresizingMaskIntoConstraints = false
-        head.addArrangedSubview(UILabel(text: comment.author, font: .systemFont(ofSize: 12, weight: .medium), color: AppThemeUI.secondary))
-        if !comment.timeText.isEmpty {
-            head.addArrangedSubview(UILabel(text: comment.timeText, font: .systemFont(ofSize: 10.5), color: AppThemeUI.tertiary))
-        }
-        let headSpacer = UIView()
-        headSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        head.addArrangedSubview(headSpacer)
-
-        let likeColor = comment.isLiked ? AppThemeUI.brand : AppThemeUI.tertiary
-        let likeControl = DynamicHitControl(pressScale: nil, haptic: false, onTap: { [weak self] in
+        let row = PlayerCommentRowView(
+            comment: comment,
+            isEnabled: true,
+            isExpanded: expandedCommentIDs.contains(comment.id)
+        )
+        row.onLike = { [weak self] in
             guard let self else { return }
             Task { await self.model.toggleDynamicCommentLike(comment, card: card) }
-        })
-        let heart = UIImageView(image: UIImage(
-            systemName: comment.isLiked ? "heart.fill" : "heart",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-        ))
-        heart.tintColor = likeColor
-        heart.contentMode = .scaleAspectFit
-        heart.translatesAutoresizingMaskIntoConstraints = false
-        heart.isUserInteractionEnabled = false
-        let likeStack = UIStackView(arrangedSubviews: [heart])
-        likeStack.axis = .horizontal
-        likeStack.alignment = .center
-        likeStack.spacing = 3
-        likeStack.isUserInteractionEnabled = false
-        if comment.likeCount > 0 {
-            let countLabel = UILabel(text: MobileFormat.count(comment.likeCount), font: .systemFont(ofSize: 11), color: likeColor)
-            countLabel.isUserInteractionEnabled = false
-            likeStack.addArrangedSubview(countLabel)
         }
-        likeControl.addFilling(likeStack)
-        likeControl.isAccessibilityElement = true
-        likeControl.accessibilityLabel = comment.isLiked ? "已赞" : "赞"
-        likeControl.accessibilityTraits = .button
-        head.addArrangedSubview(likeControl)
-        info.addArrangedSubview(head)
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        let message = UILabel()
-        message.translatesAutoresizingMaskIntoConstraints = false
-        message.numberOfLines = 0
-        message.lineBreakMode = .byWordWrapping
-        message.textColor = AppThemeUI.text
-        message.attributedText = NSAttributedString(
-            string: comment.message,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 13.5),
-                .paragraphStyle: paragraph,
-            ]
-        )
-        info.addArrangedSubview(message)
-
-        if !comment.replies.isEmpty {
-            let box = UIView()
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = AppThemeUI.chip
-            box.layer.cornerRadius = 8
-            box.layer.cornerCurve = .continuous
-            let replies = UIStackView()
-            replies.axis = .vertical
-            replies.alignment = .fill
-            replies.spacing = 4
-            replies.translatesAutoresizingMaskIntoConstraints = false
-            for reply in comment.replies.prefix(2) {
-                let label = UILabel(
-                    text: "\(reply.author)：\(reply.message)",
-                    font: .systemFont(ofSize: 12.5),
-                    color: AppThemeUI.secondary,
-                    lines: 3
-                )
-                label.lineBreakMode = .byTruncatingTail
-                replies.addArrangedSubview(label)
+        row.onToggleExpand = { [weak self] in
+            guard let self else { return }
+            if self.expandedCommentIDs.contains(comment.id) {
+                self.expandedCommentIDs.remove(comment.id)
+            } else {
+                self.expandedCommentIDs.insert(comment.id)
             }
-            box.addFilling(replies, insets: UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
-            info.addArrangedSubview(box)
+            self.commentsSignature = "\u{0}"
+            self.applyModel()
         }
-
-        row.addArrangedSubview(info)
+        row.onReply = { [weak self] in
+            self?.textView.becomeFirstResponder()
+        }
+        row.onCopy = { [weak self] in
+            UIPasteboard.general.string = comment.message
+            self?.model.showToast("评论已复制")
+        }
+        row.onReport = { [weak self] reason in
+            guard let self else { return }
+            Task { await self.model.reportComment(comment, reason: reason) }
+        }
         return row
     }
 
@@ -498,11 +440,11 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
     }
 
     private func updateComposerHeightIfNeeded(force: Bool = false) {
-        let width = textView.bounds.width > 0 ? textView.bounds.width : max(view.bounds.width - 28 - 10 - 56, 120)
+        let width = textView.bounds.width > 0 ? textView.bounds.width : max(view.bounds.width - AppleUI.Metric.pageMargin * 2 - 10 - 56, 120)
         guard force || abs(width - lastTextWidth) > 0.5 else { return }
         lastTextWidth = width
         let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let maxHeight = ceil((textView.font ?? .systemFont(ofSize: 13.5)).lineHeight * 3 + 18)
+        let maxHeight = ceil((textView.font ?? AppleUI.font(AppleUI.Typeface.body)).lineHeight * 3 + 18)
         let clamped = min(max(fitting, 36), maxHeight)
         textHeightConstraint?.constant = clamped
         textView.isScrollEnabled = fitting > maxHeight
@@ -572,14 +514,19 @@ final class MobileDynamicDetailViewController: UIViewController, UIScrollViewDel
 final class DynamicSendButton: UIControl {
     var onTap: (() -> Void)?
 
-    private let label = UILabel(text: "发送", font: .systemFont(ofSize: 13, weight: .semibold), color: .white, alignment: .center)
+    private let label = UILabel(
+        text: "发送",
+        font: AppleUI.semanticFont(.subheadline, weight: .semibold),
+        color: AppleUI.Role.onBrand,
+        alignment: .center
+    )
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var widthConstraint: NSLayoutConstraint?
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = AppThemeUI.brand
+        backgroundColor = AppleUI.Role.brand
         layer.cornerRadius = 17
         layer.cornerCurve = .continuous
         clipsToBounds = true
@@ -588,7 +535,7 @@ final class DynamicSendButton: UIControl {
         label.isUserInteractionEnabled = false
         addSubview(label)
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.color = .white
+        spinner.color = AppleUI.Role.onBrand
         spinner.hidesWhenStopped = true
         spinner.isUserInteractionEnabled = false
         addSubview(spinner)

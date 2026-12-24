@@ -17,12 +17,12 @@ final class MessageSystemViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BiliUI.canvas
+        view.backgroundColor = AppleUI.Role.background
 
         let header = MessageTopHeaderView(
             title: "系统通知",
-            font: BiliTextStyle.pageTitle.uiFont(),
-            color: BiliUI.ink,
+            font: AppleUI.Semantic.sectionTitle,
+            color: AppleUI.Role.textPrimary,
             showsBack: true,
             trailingInset: 4,
             onBack: { [weak self] in self?.goBack() }
@@ -44,7 +44,12 @@ final class MessageSystemViewController: UIViewController {
         scrollView.addSubview(stack)
 
         if let title = item.systemTitle, !title.isEmpty {
-            stack.addArrangedSubview(UILabel.bili(title, .pageTitle, color: BiliUI.ink, lines: 0))
+            stack.addArrangedSubview(UILabel(
+                text: title,
+                font: AppleUI.Semantic.heroTitle,
+                color: AppleUI.Role.textPrimary,
+                lines: 0
+            ))
         }
 
         summaryLabel.numberOfLines = 0
@@ -64,8 +69,8 @@ final class MessageSystemViewController: UIViewController {
 
             stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
-            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
-            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32),
+            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -AppleUI.Metric.pageMargin * 2),
         ])
     }
 
@@ -85,8 +90,8 @@ final class MessageSystemViewController: UIViewController {
         summaryLabel.attributedText = NSAttributedString(
             string: item.summary,
             attributes: [
-                .font: BiliTextStyle.postBody.uiFont(),
-                .foregroundColor: BiliUI.ink.resolvedColor(with: traitCollection),
+                .font: AppleUI.font(AppleUI.Typeface.body),
+                .foregroundColor: AppleUI.Role.textPrimary,
                 .paragraphStyle: paragraph,
             ]
         )
@@ -112,12 +117,12 @@ final class MessageNewFollowersViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BiliUI.canvas
+        view.backgroundColor = AppleUI.Role.background
 
         let header = MessageTopHeaderView(
             title: "新增粉丝",
-            font: BiliTextStyle.pageTitle.uiFont(),
-            color: BiliUI.ink,
+            font: AppleUI.Semantic.sectionTitle,
+            color: AppleUI.Role.textPrimary,
             showsBack: true,
             trailingInset: 4,
             onBack: { [weak self] in self?.goBack() }

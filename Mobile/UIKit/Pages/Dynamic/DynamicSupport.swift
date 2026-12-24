@@ -85,7 +85,7 @@ final class DynamicMessageStateView: UIView {
             systemName: icon,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
         ))
-        iconView.tintColor = BiliUI.ink3
+        iconView.tintColor = AppleUI.Role.textTertiary
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -93,7 +93,13 @@ final class DynamicMessageStateView: UIView {
             iconView.widthAnchor.constraint(equalToConstant: 40),
         ])
 
-        let titleLabel = UILabel.bili(title, .rowName(false), color: BiliUI.ink2, lines: 0, alignment: .center)
+        let titleLabel = UILabel(
+            text: title,
+            font: AppleUI.font(AppleUI.Typeface.body),
+            color: AppleUI.Role.textSecondary,
+            lines: 0,
+            alignment: .center
+        )
         let stack = UIStackView(arrangedSubviews: [iconView, titleLabel])
         stack.axis = .vertical
         stack.alignment = .center
@@ -101,7 +107,13 @@ final class DynamicMessageStateView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         if let message, !message.isEmpty {
-            stack.addArrangedSubview(UILabel.bili(message, .sub12, color: BiliUI.ink3, lines: 0, alignment: .center))
+            stack.addArrangedSubview(UILabel(
+                text: message,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textTertiary,
+                lines: 0,
+                alignment: .center
+            ))
         }
         if let actionTitle, let action {
             let control = ActionControl(pressScale: 0.96, haptic: false, onTap: action)
@@ -109,10 +121,14 @@ final class DynamicMessageStateView: UIView {
             let pill = UIView()
             pill.translatesAutoresizingMaskIntoConstraints = false
             pill.isUserInteractionEnabled = false
-            pill.backgroundColor = BiliUI.pink
+            pill.backgroundColor = AppleUI.Role.brand
             pill.layer.cornerRadius = 16
             pill.layer.cornerCurve = .continuous
-            let label = UILabel.bili(actionTitle, .tag13, color: .white)
+            let label = UILabel(
+                text: actionTitle,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.onBrand
+            )
             label.isUserInteractionEnabled = false
             pill.addFilling(label)
             control.addSubview(pill)
@@ -204,9 +220,9 @@ final class DynamicSkeletonView: UIView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BiliUI.canvas
+        backgroundColor = AppleUI.Role.background
 
-        let circle = SkeletonBlockView(cornerRadius: 19)
+        let circle = SkeletonBlockView(cornerRadius: 18)
         let bar1 = SkeletonBlockView(cornerRadius: 4)
         let bar2 = SkeletonBlockView(cornerRadius: 4)
         let titleBar = SkeletonBlockView(cornerRadius: 4)

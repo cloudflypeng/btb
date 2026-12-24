@@ -2,8 +2,10 @@ import UIKit
 
 /// 动态详情卡（`MobileDynamicCardView` 的 UIKit 版，isDetail = true）。
 ///
-/// 圆角 14 `surface` 底、内边距 14、纵向间距 10：头像 42 头行 → 正文 14.5 →
-/// 视频卡 / 图片网格 / 番剧·直播·专栏卡 → 转发引用 → 行动行（转发 / 评论 / 赞）。
+/// 与动态流同一套卡片语言（规格 3.3）：上内边 16 / 下内边 18 + 底部 1pt 通栏发丝线、
+/// 头行（36 头像 + 昵称 15 Semibold + 13 灰时间行 + 右侧分享）、正文 15 Regular 全文、
+/// 16:9 封面（圆角 12 + 时长角标）/ 图片网格 / 番剧·直播·专栏卡、转发引用、
+/// 行动行（转发 / 评论 / 赞，图标 16、间距 22，只有赞带数字）。
 final class DynamicDetailCardView: UIView {
     private let card: DynamicCard
     private let onOpen: (() -> Void)?
@@ -37,9 +39,7 @@ final class DynamicDetailCardView: UIView {
         self.onShare = onShare
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = AppThemeUI.surface
-        layer.cornerRadius = 14
-        layer.cornerCurve = .continuous
+        backgroundColor = AppleUI.Role.background
         build()
         if onOpen != nil {
             isUserInteractionEnabled = true
@@ -71,160 +71,95 @@ final class DynamicDetailCardView: UIView {
     // MARK: 组装
 
     private func build() {
+        let hairline = FeedHairlineView()
+        addSubview(hairline)
+
         let stack = UIStackView()
         stack.axis = .vertical
         stack.alignment = .fill
-        stack.spacing = 10
+        stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        addFilling(stack, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
+
+        NSLayoutConstraint.activate([
+            hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hairline.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            stack.bottomAnchor.constraint(equalTo: hairline.topAnchor, constant: -18),
+        ])
 
         stack.addArrangedSubview(makeHeader())
         if !card.text.isEmpty {
+            stack.setCustomSpacing(12, after: stack.arrangedSubviews.last!)
             stack.addArrangedSubview(makeTextLabel(card.text))
         }
         if let attachmentView = makeAttachment() {
+            stack.setCustomSpacing(12, after: stack.arrangedSubviews.last!)
             stack.addArrangedSubview(attachmentView)
         }
         if let orig = card.orig {
+            stack.setCustomSpacing(12, after: stack.arrangedSubviews.last!)
             stack.addArrangedSubview(makeQuote(orig))
         }
+        stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
         stack.addArrangedSubview(makeActionBar())
     }
 
     // MARK: 头部
 
     private func makeHeader() -> UIView {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.alignment = .top
-        row.spacing = 10
-        row.translatesAutoresizingMaskIntoConstraints = false
+        let share = FeedIconButton(
+            symbol: "square.and.arrow.up",
+            tint: AppleUI.Role.textTertiary,
+            onTap: { [weak self] in
+                guard let self else { return }
+                self.onShare?(self.webURL)
+            }
+        )
+        share.accessibilityLabel = "分享"
 
-        let tap = authorTap()
-        let avatar = AvatarImageView(url: card.author.avatarURL, size: 42)
-        let avatarView: UIView
-        if let tap {
-            let control = DynamicHitControl(pressScale: nil, haptic: false, onTap: tap)
-            control.addFilling(avatar)
-            control.isAccessibilityElement = true
-            control.accessibilityLabel = card.author.name
-            control.accessibilityTraits = .button
-            avatarView = control
-        } else {
-            avatarView = avatar
-        }
-        avatarView.setContentHuggingPriority(.required, for: .horizontal)
-        avatarView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        row.addArrangedSubview(avatarView)
-
-        let info = UIStackView()
-        info.axis = .vertical
-        info.alignment = .leading
-        info.spacing = 3
-        info.translatesAutoresizingMaskIntoConstraints = false
-
-        let nameRow = UIStackView()
-        nameRow.axis = .horizontal
-        nameRow.alignment = .center
-        nameRow.spacing = 6
-        nameRow.translatesAutoresizingMaskIntoConstraints = false
-
-        let nameLabel = UILabel(text: card.author.name, font: .systemFont(ofSize: 13, weight: .semibold), color: AppThemeUI.text)
-        nameLabel.lineBreakMode = .byTruncatingTail
-        if let tap {
-            let nameControl = DynamicHitControl(pressScale: nil, haptic: false, onTap: tap)
-            nameControl.addFilling(nameLabel)
-            nameControl.isAccessibilityElement = true
-            nameControl.accessibilityLabel = card.author.name
-            nameControl.accessibilityTraits = .button
-            nameRow.addArrangedSubview(nameControl)
-        } else {
-            nameRow.addArrangedSubview(nameLabel)
-        }
+        var badge: UIView?
         if card.author.isTop {
-            let top = DynamicBadgeView(
+            badge = DynamicBadgeView(
                 text: "置顶",
-                font: .systemFont(ofSize: 9.5, weight: .semibold),
-                textColor: AppThemeUI.brand,
-                background: AppThemeUI.brand.withAlphaComponent(0.12),
+                font: AppleUI.Semantic.badge,
+                textColor: AppleUI.Role.brand,
+                background: AppleUI.Role.brand.withAlphaComponent(0.12),
                 cornerRadius: 8,
                 horizontalPadding: 5,
                 height: 16
             )
-            nameRow.addArrangedSubview(top)
         }
-        info.addArrangedSubview(nameRow)
 
+        var metaParts: [String] = []
         let actionText = card.author.pubAction.trimmingCharacters(in: .whitespacesAndNewlines)
-        let timeText = card.author.pubTime
-        if !actionText.isEmpty || !timeText.isEmpty {
-            let metaRow = UIStackView()
-            metaRow.axis = .horizontal
-            metaRow.alignment = .center
-            metaRow.spacing = 6
-            metaRow.translatesAutoresizingMaskIntoConstraints = false
-            if !actionText.isEmpty {
-                metaRow.addArrangedSubview(UILabel(text: actionText, font: .systemFont(ofSize: 11), color: AppThemeUI.secondary))
-            }
-            if !timeText.isEmpty {
-                metaRow.addArrangedSubview(UILabel(text: timeText, font: .systemFont(ofSize: 11), color: AppThemeUI.tertiary))
-            }
-            info.addArrangedSubview(metaRow)
-        }
-        info.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        row.addArrangedSubview(info)
+        if !actionText.isEmpty { metaParts.append(actionText) }
+        if !card.author.pubTime.isEmpty { metaParts.append(card.author.pubTime) }
 
-        let spacer = UIView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        row.addArrangedSubview(spacer)
-
-        let share = DynamicHitControl(pressScale: nil, haptic: false, onTap: { [weak self] in
-            guard let self else { return }
-            self.onShare?(self.webURL)
-        })
-        let shareIcon = UIImageView(image: UIImage(
-            systemName: "square.and.arrow.up",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        ))
-        shareIcon.tintColor = AppThemeUI.tertiary
-        shareIcon.contentMode = .scaleAspectFit
-        shareIcon.translatesAutoresizingMaskIntoConstraints = false
-        shareIcon.isUserInteractionEnabled = false
-        share.addSubview(shareIcon)
-        NSLayoutConstraint.activate([
-            share.widthAnchor.constraint(equalToConstant: 28),
-            share.heightAnchor.constraint(equalToConstant: 28),
-            shareIcon.centerXAnchor.constraint(equalTo: share.centerXAnchor),
-            shareIcon.centerYAnchor.constraint(equalTo: share.centerYAnchor),
-        ])
-        share.isAccessibilityElement = true
-        share.accessibilityLabel = "分享"
-        share.accessibilityTraits = .button
-        row.addArrangedSubview(share)
-
-        return row
+        return FeedAuthorHeaderView(
+            avatarURL: card.author.avatarURL,
+            name: card.author.name,
+            metaText: metaParts.joined(separator: " · "),
+            badge: badge,
+            trailing: share,
+            onTapAuthor: authorTap()
+        )
     }
 
-    // MARK: 正文
+    // MARK: 正文（详情页给全文）
 
     private func makeTextLabel(_ text: String) -> UILabel {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.numberOfLines = 0
-        label.lineBreakMode = .byWordWrapping
-        label.textColor = AppThemeUI.text
-        label.attributedText = NSAttributedString(
-            string: text,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 14.5),
-                .paragraphStyle: paragraph,
-            ]
+        let label = UILabel(
+            text: text,
+            font: AppleUI.font(AppleUI.Typeface.body),
+            color: AppleUI.Role.textPrimary,
+            lines: 0
         )
+        label.lineBreakMode = .byWordWrapping
         return label
     }
 
@@ -233,7 +168,7 @@ final class DynamicDetailCardView: UIView {
     private func makeAttachment() -> UIView? {
         let attachment = card.attachment
         if let video = attachment.video {
-            return makeVideoCard(video)
+            return makeVideoCover(video)
         }
         if !attachment.pictures.isEmpty {
             return DynamicImageGridView(pictures: attachment.pictures, onSelect: onOpenImage)
@@ -264,134 +199,67 @@ final class DynamicDetailCardView: UIView {
         return nil
     }
 
-    private func makeVideoCard(_ video: DynamicVideoAttachment) -> UIView {
-        let playable = DynamicHitControl(pressScale: nil, haptic: false, onTap: { [weak self] in
+    private func makeVideoCover(_ video: DynamicVideoAttachment) -> UIView {
+        let cover = FeedCoverView(url: video.coverURL, durationText: video.durationText)
+        let playable = FeedTapControl(onTap: { [weak self] in
             guard let self else { return }
             self.onOpenVideo?(video, self.card.author)
         })
-        playable.backgroundColor = AppThemeUI.chip
-        playable.layer.cornerRadius = 10
-        playable.layer.cornerCurve = .continuous
-
-        let coverHost = UIView()
-        coverHost.translatesAutoresizingMaskIntoConstraints = false
-        coverHost.isUserInteractionEnabled = false
-        coverHost.layer.cornerRadius = 8
-        coverHost.layer.cornerCurve = .continuous
-        coverHost.clipsToBounds = true
-        coverHost.backgroundColor = BiliUI.canvasAlt
-        let cover = RemoteImageView()
-        cover.placeholderIcon = "play.rectangle"
-        cover.setImage(url: video.coverURL)
-        coverHost.addFilling(cover)
-        if !video.durationText.isEmpty {
-            let badge = DynamicBadgeView(
-                text: video.durationText,
-                font: .systemFont(ofSize: 10, weight: .medium),
-                textColor: .white,
-                background: UIColor.black.withAlphaComponent(0.65),
-                cornerRadius: 3,
-                horizontalPadding: 4,
-                verticalPadding: 1
-            )
-            coverHost.addSubview(badge)
-            NSLayoutConstraint.activate([
-                badge.trailingAnchor.constraint(equalTo: coverHost.trailingAnchor, constant: -5),
-                badge.bottomAnchor.constraint(equalTo: coverHost.bottomAnchor, constant: -5),
-            ])
-        }
-
-        let info = UIStackView()
-        info.axis = .vertical
-        info.alignment = .leading
-        info.spacing = 5
-        info.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = UILabel(
-            text: video.title.isEmpty ? "视频" : video.title,
-            font: .systemFont(ofSize: 13, weight: .semibold),
-            color: AppThemeUI.text,
-            lines: 2
-        )
-        title.lineBreakMode = .byTruncatingTail
-        info.addArrangedSubview(title)
-
-        if !video.desc.isEmpty {
-            let desc = UILabel(text: video.desc, font: .systemFont(ofSize: 11.5), color: AppThemeUI.secondary, lines: 2)
-            desc.lineBreakMode = .byTruncatingTail
-            info.addArrangedSubview(desc)
-        }
-
-        let meta = UIStackView()
-        meta.axis = .horizontal
-        meta.alignment = .center
-        meta.spacing = 8
-        meta.translatesAutoresizingMaskIntoConstraints = false
-        if !video.playText.isEmpty {
-            let play = makeIconText(
-                symbol: "play.rectangle",
-                text: video.playText,
-                font: .systemFont(ofSize: 10.5),
-                color: AppThemeUI.tertiary
-            )
-            meta.addArrangedSubview(play)
-        }
-        let author = UILabel(text: card.author.name, font: .systemFont(ofSize: 10.5), color: AppThemeUI.tertiary)
-        author.lineBreakMode = .byTruncatingTail
-        meta.addArrangedSubview(author)
-        info.addArrangedSubview(meta)
-        info.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let row = UIStackView(arrangedSubviews: [coverHost, info])
-        row.axis = .horizontal
-        row.alignment = .top
-        row.spacing = 10
-        row.translatesAutoresizingMaskIntoConstraints = false
-        playable.addFilling(row, insets: UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
-
-        NSLayoutConstraint.activate([
-            coverHost.widthAnchor.constraint(equalToConstant: 150),
-            coverHost.heightAnchor.constraint(equalTo: coverHost.widthAnchor, multiplier: 9.0 / 16.0),
-        ])
-        return playable
+        playable.isAccessibilityElement = true
+        playable.accessibilityLabel = video.title.isEmpty ? "视频" : video.title
+        playable.accessibilityTraits = .button
+        return cover.feedTappable(playable)
     }
 
     private func makeMediaCard(cover coverURL: URL?, badge: String, title: String, subtitle: String, onTap: (() -> Void)?) -> UIView {
         let container: UIView
         if let onTap {
-            let control = DynamicHitControl(pressScale: nil, haptic: false, onTap: onTap)
-            container = control
+            container = FeedTapControl(onTap: onTap)
         } else {
             container = UIView()
             container.translatesAutoresizingMaskIntoConstraints = false
         }
-        container.backgroundColor = AppThemeUI.chip
-        container.layer.cornerRadius = 10
+        container.backgroundColor = AppleUI.Role.surface2
+        container.layer.cornerRadius = AppleUI.Metric.coverRadius
         container.layer.cornerCurve = .continuous
 
         let cover = RemoteImageView()
         cover.placeholderIcon = "play.rectangle"
+        cover.backgroundColor = AppleUI.Role.surface3
         cover.setImage(url: coverURL)
-        cover.layer.cornerRadius = 8
+        cover.layer.cornerRadius = AppleUI.Metric.coverRadius
         cover.layer.cornerCurve = .continuous
         cover.clipsToBounds = true
-        cover.backgroundColor = AppThemeUI.chip
         cover.isUserInteractionEnabled = false
 
         let info = UIStackView()
         info.axis = .vertical
         info.alignment = .leading
-        info.spacing = 6
+        info.spacing = 4
         info.translatesAutoresizingMaskIntoConstraints = false
 
         if !badge.isEmpty {
-            info.addArrangedSubview(UILabel(text: badge, font: .systemFont(ofSize: 10, weight: .semibold), color: AppThemeUI.brand))
+            info.addArrangedSubview(UILabel(
+                text: badge,
+                font: AppleUI.Semantic.badge,
+                color: AppleUI.Role.brand
+            ))
         }
-        let titleLabel = UILabel(text: title, font: .systemFont(ofSize: 13, weight: .semibold), color: AppThemeUI.text, lines: 3)
+        let titleLabel = UILabel(
+            text: title,
+            font: AppleUI.Semantic.cardTitle,
+            color: AppleUI.Role.textPrimary,
+            lines: 2
+        )
         titleLabel.lineBreakMode = .byTruncatingTail
         info.addArrangedSubview(titleLabel)
         if !subtitle.isEmpty {
-            let subtitleLabel = UILabel(text: subtitle, font: .systemFont(ofSize: 11), color: AppThemeUI.secondary, lines: 2)
+            let subtitleLabel = UILabel(
+                text: subtitle,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textSecondary,
+                lines: 2
+            )
             subtitleLabel.lineBreakMode = .byTruncatingTail
             info.addArrangedSubview(subtitleLabel)
         }
@@ -400,13 +268,13 @@ final class DynamicDetailCardView: UIView {
         let row = UIStackView(arrangedSubviews: [cover, info])
         row.axis = .horizontal
         row.alignment = .top
-        row.spacing = 10
+        row.spacing = 12
         row.translatesAutoresizingMaskIntoConstraints = false
         container.addFilling(row, insets: UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
 
         NSLayoutConstraint.activate([
-            cover.widthAnchor.constraint(equalToConstant: 84),
-            cover.heightAnchor.constraint(equalToConstant: 112),
+            cover.widthAnchor.constraint(equalToConstant: AppleUI.Metric.shelfCardW),
+            cover.heightAnchor.constraint(equalToConstant: AppleUI.Metric.shelfCardH),
         ])
         return container
     }
@@ -416,29 +284,36 @@ final class DynamicDetailCardView: UIView {
     private func makeQuote(_ orig: DynamicOriginal) -> UIView {
         let box = UIView()
         box.translatesAutoresizingMaskIntoConstraints = false
-        box.backgroundColor = AppThemeUI.chip
-        box.layer.cornerRadius = 10
+        box.backgroundColor = AppleUI.Role.surface2
+        box.layer.cornerRadius = AppleUI.Metric.coverRadius
         box.layer.cornerCurve = .continuous
 
         let stack = UIStackView()
         stack.axis = .vertical
         stack.alignment = .fill
-        stack.spacing = 7
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
-        box.addFilling(stack, insets: UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        box.addFilling(stack, insets: UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
 
         let head = UIStackView()
         head.axis = .horizontal
         head.alignment = .center
         head.spacing = 6
         head.translatesAutoresizingMaskIntoConstraints = false
-        let avatar = AvatarImageView(url: orig.author.avatarURL, size: 20)
-        head.addArrangedSubview(avatar)
-        let name = UILabel(text: orig.author.name, font: .systemFont(ofSize: 11.5, weight: .semibold), color: AppThemeUI.text)
+        head.addArrangedSubview(AvatarImageView(url: orig.author.avatarURL, size: 20))
+        let name = UILabel(
+            text: orig.author.name,
+            font: AppleUI.semanticFont(.subheadline, weight: .semibold),
+            color: AppleUI.Role.textPrimary
+        )
         name.lineBreakMode = .byTruncatingTail
         head.addArrangedSubview(name)
         if !orig.author.pubTime.isEmpty {
-            head.addArrangedSubview(UILabel(text: orig.author.pubTime, font: .systemFont(ofSize: 10.5), color: AppThemeUI.tertiary))
+            head.addArrangedSubview(UILabel(
+                text: orig.author.pubTime,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textSecondary
+            ))
         }
         let headSpacer = UIView()
         headSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -446,62 +321,56 @@ final class DynamicDetailCardView: UIView {
         stack.addArrangedSubview(head)
 
         if !orig.text.isEmpty {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 3
-            let label = UILabel()
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.numberOfLines = 6
-            label.lineBreakMode = .byTruncatingTail
-            label.textColor = AppThemeUI.text
-            label.attributedText = NSAttributedString(
-                string: orig.text,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 12.5),
-                    .paragraphStyle: paragraph,
-                ]
-            )
-            stack.addArrangedSubview(label)
+            stack.addArrangedSubview(UILabel(
+                text: orig.text,
+                font: AppleUI.font(AppleUI.Typeface.body),
+                color: AppleUI.Role.textPrimary,
+                lines: 6
+            ))
         }
 
         if let video = orig.attachment.video {
-            let control = DynamicHitControl(pressScale: nil, haptic: false, onTap: { [weak self] in
+            let control = FeedTapControl(onTap: { [weak self] in
                 guard let self else { return }
                 self.onOpenVideo?(video, orig.author)
             })
-            let coverHost = UIView()
+            control.isAccessibilityElement = true
+            control.accessibilityLabel = video.title.isEmpty ? "视频" : video.title
+            control.accessibilityTraits = .button
+
+            let coverHost = FeedCoverView(url: video.coverURL, durationText: video.durationText)
             coverHost.translatesAutoresizingMaskIntoConstraints = false
-            coverHost.isUserInteractionEnabled = false
-            coverHost.layer.cornerRadius = 6
-            coverHost.layer.cornerCurve = .continuous
-            coverHost.clipsToBounds = true
-            coverHost.backgroundColor = BiliUI.canvasAlt
-            let cover = RemoteImageView()
-            cover.placeholderIcon = "play.rectangle"
-            cover.setImage(url: video.coverURL)
-            coverHost.addFilling(cover)
 
             let info = UIStackView()
             info.axis = .vertical
             info.alignment = .leading
-            info.spacing = 3
+            info.spacing = 4
             info.translatesAutoresizingMaskIntoConstraints = false
-            let title = UILabel(text: video.title, font: .systemFont(ofSize: 12, weight: .semibold), color: AppThemeUI.text, lines: 2)
+            let title = UILabel(
+                text: video.title,
+                font: AppleUI.Semantic.cardTitle,
+                color: AppleUI.Role.textPrimary,
+                lines: 2
+            )
             title.lineBreakMode = .byTruncatingTail
             info.addArrangedSubview(title)
             if !video.playText.isEmpty {
-                info.addArrangedSubview(UILabel(text: "\(video.playText) 播放", font: .systemFont(ofSize: 10.5), color: AppThemeUI.tertiary))
+                info.addArrangedSubview(UILabel(
+                    text: "\(video.playText) 播放",
+                    font: AppleUI.Semantic.meta,
+                    color: AppleUI.Role.textSecondary
+                ))
             }
             info.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
             let row = UIStackView(arrangedSubviews: [coverHost, info])
             row.axis = .horizontal
             row.alignment = .top
-            row.spacing = 8
+            row.spacing = 12
             row.translatesAutoresizingMaskIntoConstraints = false
             control.addFilling(row)
             NSLayoutConstraint.activate([
-                coverHost.widthAnchor.constraint(equalToConstant: 110),
-                coverHost.heightAnchor.constraint(equalTo: coverHost.widthAnchor, multiplier: 9.0 / 16.0),
+                coverHost.widthAnchor.constraint(equalToConstant: AppleUI.Metric.shelfCardW),
             ])
             stack.addArrangedSubview(control)
         } else if !orig.attachment.pictures.isEmpty {
@@ -511,7 +380,7 @@ final class DynamicDetailCardView: UIView {
         return box
     }
 
-    // MARK: 行动行（转发 / 评论 / 赞）
+    // MARK: 行动行（转发 / 评论 / 赞；只有赞带数字）
 
     private func makeActionBar() -> UIView {
         let row = UIStackView()
@@ -520,23 +389,20 @@ final class DynamicDetailCardView: UIView {
         row.spacing = 22
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let forwardText = card.forwardCount > 0 ? MobileFormat.count(card.forwardCount) : "转发"
-        let forward = makeActionControl(
-            symbol: "arrowshape.turn.up.right",
-            text: forwardText,
-            color: AppThemeUI.secondary,
+        let forward = FeedIconButton(
+            symbol: "arrow.up.right",
+            tint: AppleUI.Role.textSecondary,
             onTap: { [weak self] in
                 guard let self else { return }
                 self.onShare?(self.webURL)
             }
         )
+        forward.accessibilityLabel = card.forwardCount > 0 ? "转发 \(card.forwardCount)" : "转发"
         row.addArrangedSubview(forward)
 
-        let commentText = card.commentCount > 0 ? MobileFormat.count(card.commentCount) : "评论"
-        let comment = makeActionControl(
-            symbol: "text.bubble",
-            text: commentText,
-            color: AppThemeUI.secondary,
+        let comment = FeedIconButton(
+            symbol: "message",
+            tint: AppleUI.Role.textSecondary,
             onTap: { [weak self] in
                 guard let self else { return }
                 if let onComment = self.onComment {
@@ -546,63 +412,29 @@ final class DynamicDetailCardView: UIView {
                 }
             }
         )
+        comment.accessibilityLabel = "评论 \(card.commentCount)"
         row.addArrangedSubview(comment)
 
-        let likeText = card.likeCount > 0 ? MobileFormat.count(card.likeCount) : "点赞"
-        let like = makeActionControl(
+        let like = FeedIconButton(
             symbol: card.isLiked ? "heart.fill" : "heart",
-            text: likeText,
-            color: card.isLiked ? AppThemeUI.brand : AppThemeUI.secondary,
+            text: MobileFormat.count(card.likeCount),
+            tint: card.isLiked ? AppleUI.Role.brand : AppleUI.Role.textSecondary,
             onTap: { [card] in
                 Task { await MobileUIShell.shared.model.toggleDynamicLike(card) }
             }
         )
+        like.accessibilityLabel = card.isLiked ? "已赞" : "赞 \(card.likeCount)"
         row.addArrangedSubview(like)
 
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         row.addArrangedSubview(spacer)
-        return row
-    }
 
-    private func makeActionControl(symbol: String, text: String, color: UIColor, onTap: @escaping () -> Void) -> DynamicHitControl {
-        let control = DynamicHitControl(pressScale: nil, haptic: false, onTap: onTap)
-        let icon = UIImageView(image: UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
-        ))
-        icon.tintColor = color
-        icon.contentMode = .scaleAspectFit
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.isUserInteractionEnabled = false
-        let label = UILabel(text: text, font: .systemFont(ofSize: 12.5, weight: .medium), color: color)
-        label.isUserInteractionEnabled = false
-        let stack = UIStackView(arrangedSubviews: [icon, label])
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 4
-        stack.isUserInteractionEnabled = false
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        control.addFilling(stack)
-        return control
-    }
-
-    private func makeIconText(symbol: String, text: String, font: UIFont, color: UIColor) -> UIView {
-        let icon = UIImageView(image: UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(font: font)
-        ))
-        icon.tintColor = color
-        icon.contentMode = .scaleAspectFit
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.isUserInteractionEnabled = false
-        let label = UILabel(text: text, font: font, color: color)
-        let stack = UIStackView(arrangedSubviews: [icon, label])
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        return stack
+        let wrapper = UIView()
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addFilling(row)
+        return wrapper
     }
 }

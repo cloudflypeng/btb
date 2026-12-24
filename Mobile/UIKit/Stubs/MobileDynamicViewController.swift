@@ -46,7 +46,7 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BiliUI.canvas
+        view.backgroundColor = AppleUI.Role.background
         buildUI()
         armModel()
         applyModel()
@@ -90,7 +90,7 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
         scrollView.delegate = self
         view.addSubview(scrollView)
 
-        refreshControl.tintColor = BiliUI.pink
+        refreshControl.tintColor = AppleUI.Role.brand
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         scrollView.refreshControl = refreshControl
 
@@ -101,7 +101,7 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
         scrollView.addSubview(contentStack)
 
         gapView.translatesAutoresizingMaskIntoConstraints = false
-        gapView.backgroundColor = AppleUI.bg
+        gapView.backgroundColor = AppleUI.Role.background
         gapView.heightAnchor.constraint(equalToConstant: AppleUI.Metric.cardSpacing).isActive = true
 
         frequentHost.translatesAutoresizingMaskIntoConstraints = false
@@ -468,14 +468,14 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
                 view = makeCardView(card)
                 cardViews[card.id] = (card, view)
             }
+            // 卡片自带底部通栏发丝线，卡间不再插间隔。
             feedHost.addArrangedSubview(view)
-            feedHost.addArrangedSubview(makeGap())
         }
         if isLoadingMore {
             let host = UIView()
             host.translatesAutoresizingMaskIntoConstraints = false
             let spinner = UIActivityIndicatorView(style: .medium)
-            spinner.color = BiliUI.pink
+            spinner.color = AppleUI.Role.brand
             spinner.translatesAutoresizingMaskIntoConstraints = false
             spinner.startAnimating()
             host.addSubview(spinner)
@@ -502,7 +502,7 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
     private func makeGap() -> UIView {
         let gap = UIView()
         gap.translatesAutoresizingMaskIntoConstraints = false
-        gap.backgroundColor = AppleUI.bg
+        gap.backgroundColor = AppleUI.Role.background
         gap.heightAnchor.constraint(equalToConstant: AppleUI.Metric.cardSpacing).isActive = true
         return gap
     }

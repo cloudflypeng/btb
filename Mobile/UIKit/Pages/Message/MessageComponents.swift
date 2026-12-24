@@ -36,7 +36,7 @@ final class MessageTopHeaderView: UIView {
             UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)),
             for: .normal
         )
-        backButton.tintColor = AppleUI.label2
+        backButton.tintColor = AppleUI.Role.textSecondary
         backButton.accessibilityLabel = "返回"
         backButton.accessibilityTraits = .button
         backButton.applyPlainPressFeedback()
@@ -124,7 +124,7 @@ final class MessageEntryTile: ActionControl {
 
         let box = UIView()
         box.translatesAutoresizingMaskIntoConstraints = false
-        box.backgroundColor = BiliUI.entryFill
+        box.backgroundColor = AppleUI.Role.surface2
         box.layer.cornerRadius = 12
         box.layer.cornerCurve = .continuous
         box.isUserInteractionEnabled = false
@@ -146,7 +146,12 @@ final class MessageEntryTile: ActionControl {
             icon.heightAnchor.constraint(equalToConstant: 24),
         ])
 
-        let label = UILabel(text: title, font: AppleUI.font(AppleUI.Typeface.meta), color: AppleUI.label, alignment: .center)
+        let label = UILabel(
+            text: title,
+            font: AppleUI.font(AppleUI.Typeface.meta),
+            color: AppleUI.Role.textSecondary,
+            alignment: .center
+        )
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.8
         label.isUserInteractionEnabled = false
@@ -186,9 +191,10 @@ final class MessageEntriesView: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let replies = MessageEntryTile(symbol: "bubble.left.fill", tint: UIColor(hex: 0x74D5AA), title: "回复与@", onTap: onRepliesAt)
-        let likes = MessageEntryTile(symbol: "hand.thumbsup.fill", tint: BiliUI.pink, title: "收到喜欢", onTap: onLikes)
-        let followers = MessageEntryTile(symbol: "person.fill", tint: UIColor(hex: 0x6AC4ED), title: "新增粉丝", onTap: onNewFollowers)
+        // 规格 3.5：入口块统一次级面 + 品牌粉图标 20 + 12 号灰标签。
+        let replies = MessageEntryTile(symbol: "bubble.left.fill", tint: AppleUI.Role.brand, title: "回复与@", onTap: onRepliesAt)
+        let likes = MessageEntryTile(symbol: "hand.thumbsup.fill", tint: AppleUI.Role.brand, title: "收到喜欢", onTap: onLikes)
+        let followers = MessageEntryTile(symbol: "person.fill", tint: AppleUI.Role.brand, title: "新增粉丝", onTap: onNewFollowers)
 
         let row = UIStackView(arrangedSubviews: [replies, likes, followers])
         row.axis = .horizontal
@@ -222,7 +228,7 @@ final class MessageEntriesPlaceholderView: UIView {
         for _ in 0..<3 {
             let block = UIView()
             block.translatesAutoresizingMaskIntoConstraints = false
-            block.backgroundColor = BiliUI.canvasAlt
+            block.backgroundColor = AppleUI.Role.surface2
             block.layer.cornerRadius = 12
             block.layer.cornerCurve = .continuous
             let bar = SkeletonBlockView(cornerRadius: 4)
@@ -251,9 +257,14 @@ final class MessageEntriesPlaceholderView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-// MARK: - 会话行（行高 ≥ 64：未读 8 点 + 40 头像 + 标题 17 / 时间 12 + 摘要 13）
+// MARK: - 会话行（规格 3.5）
 
+/// 会话行：未读 8pt 粉点在左 + 44 圆头像 + 标题 17 Semibold + 摘要 13 灰（1 行截断）
+/// + 右对齐时间 13 灰；行高 ≥ 64；底部 1pt 发丝线左端对齐头像左边缘（56）。
 final class MessageRowView: ActionControl {
+    /// 头像左边缘（= 页边 20 + 未读点列 24 + 间距 12）。
+    static let avatarInset: CGFloat = 56
+
     init(item: BiliMessageItem, isUnread: Bool, showsDivider: Bool, onTap: @escaping () -> Void) {
         super.init(pressScale: nil, haptic: true, onTap: onTap)
         backgroundColor = .clear
@@ -261,76 +272,100 @@ final class MessageRowView: ActionControl {
         let content = UIStackView()
         content.axis = .horizontal
         content.alignment = .center
-        content.spacing = AppleUI.Metric.Grid.md
+        content.spacing = 12
         content.isUserInteractionEnabled = false
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
 
+        // 未读点列：固定 24 宽（读 / 未读都占位，头像左边缘恒为 56）。
+        let dotSlot = UIView()
+        dotSlot.translatesAutoresizingMaskIntoConstraints = false
+        dotSlot.isUserInteractionEnabled = false
         if isUnread {
             let dot = UIView()
             dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.backgroundColor = AppleUI.accent
+            dot.backgroundColor = AppleUI.Role.brand
             dot.layer.cornerRadius = 4
+            dot.layer.cornerCurve = .continuous
             dot.isUserInteractionEnabled = false
+            dotSlot.addSubview(dot)
             NSLayoutConstraint.activate([
                 dot.widthAnchor.constraint(equalToConstant: 8),
                 dot.heightAnchor.constraint(equalToConstant: 8),
+                dot.centerXAnchor.constraint(equalTo: dotSlot.centerXAnchor),
+                dot.centerYAnchor.constraint(equalTo: dotSlot.centerYAnchor),
             ])
-            content.addArrangedSubview(dot)
         }
+        NSLayoutConstraint.activate([
+            dotSlot.widthAnchor.constraint(equalToConstant: 24),
+            dotSlot.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        content.addArrangedSubview(dotSlot)
 
-        content.addArrangedSubview(Self.makeAvatar(item: item))
+        let avatar = Self.makeAvatar(item: item)
+        avatar.setContentHuggingPriority(.required, for: .horizontal)
+        avatar.setContentCompressionResistancePriority(.required, for: .horizontal)
+        content.addArrangedSubview(avatar)
 
-        let nameLabel = UILabel.apple(item.name, AppleUI.Typeface.cardTitle, color: AppleUI.label)
+        let nameLabel = UILabel(
+            text: item.name,
+            font: AppleUI.Semantic.sectionTitle,
+            color: AppleUI.Role.textPrimary
+        )
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let timeLabel = UILabel.apple(MobileFormatCache.relativeTime(item.time), AppleUI.Typeface.meta, color: AppleUI.label3, numeric: true)
+        let timeLabel = UILabel(
+            text: MobileFormatCache.relativeTime(item.time),
+            font: AppleUI.Semantic.meta,
+            color: AppleUI.Role.textSecondary,
+            alignment: .right
+        )
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        let topRow = UIStackView(arrangedSubviews: [nameLabel, timeLabel])
+        let topRow = UIStackView(arrangedSubviews: [nameLabel, UIView(), timeLabel])
         topRow.axis = .horizontal
         topRow.alignment = .center
         topRow.spacing = AppleUI.Metric.Grid.sm
         topRow.translatesAutoresizingMaskIntoConstraints = false
-        topRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
-        let summaryLabel = UILabel.apple(item.summary, AppleUI.Typeface.caption, color: AppleUI.label2)
+        let summaryLabel = UILabel(
+            text: item.summary,
+            font: AppleUI.Semantic.meta,
+            color: AppleUI.Role.textSecondary
+        )
         summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
-        summaryLabel.heightAnchor.constraint(equalToConstant: 18).isActive = true
 
         let column = UIStackView(arrangedSubviews: [topRow, summaryLabel])
         column.axis = .vertical
         column.alignment = .fill
         column.spacing = 2
         column.isUserInteractionEnabled = false
+        column.translatesAutoresizingMaskIntoConstraints = false
         column.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         content.addArrangedSubview(column)
 
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
             content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
             content.centerYAnchor.constraint(equalTo: centerYAnchor),
-            content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
-            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 10),
+            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -10),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 64),
         ])
 
         if showsDivider {
-            let divider = UIView()
-            divider.translatesAutoresizingMaskIntoConstraints = false
-            divider.backgroundColor = AppleUI.sep
-            divider.isUserInteractionEnabled = false
+            let divider = FeedHairlineView()
             addSubview(divider)
             NSLayoutConstraint.activate([
-                divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.separatorInset),
-                divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.separatorInset),
+                divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.avatarInset),
+                divider.trailingAnchor.constraint(equalTo: trailingAnchor),
                 divider.bottomAnchor.constraint(equalTo: bottomAnchor),
-                divider.heightAnchor.constraint(equalToConstant: 0.5),
             ])
         }
 
@@ -345,46 +380,30 @@ final class MessageRowView: ActionControl {
         if item.kind == .system {
             let circle = UIView()
             circle.translatesAutoresizingMaskIntoConstraints = false
-            circle.backgroundColor = AppleUI.accent
-            circle.layer.cornerRadius = 20
+            circle.backgroundColor = AppleUI.Role.brand
+            circle.layer.cornerRadius = 22
+            circle.layer.cornerCurve = .continuous
             circle.isUserInteractionEnabled = false
             let icon = UIImageView(image: UIImage(
                 systemName: "bubble.left.and.bubble.right.fill",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
             ))
-            icon.tintColor = .white
+            icon.tintColor = AppleUI.Role.onBrand
             icon.contentMode = .scaleAspectFit
             icon.translatesAutoresizingMaskIntoConstraints = false
             circle.addSubview(icon)
             NSLayoutConstraint.activate([
-                circle.widthAnchor.constraint(equalToConstant: 40),
-                circle.heightAnchor.constraint(equalToConstant: 40),
+                circle.widthAnchor.constraint(equalToConstant: 44),
+                circle.heightAnchor.constraint(equalToConstant: 44),
                 icon.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
                 icon.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 20),
-                icon.heightAnchor.constraint(equalToConstant: 20),
+                icon.widthAnchor.constraint(equalToConstant: 22),
+                icon.heightAnchor.constraint(equalToConstant: 22),
             ])
             return circle
         }
 
-        let host = UIView()
-        host.translatesAutoresizingMaskIntoConstraints = false
-        host.backgroundColor = BiliUI.skeletonFill
-        host.layer.cornerRadius = 20
-        host.clipsToBounds = true
-        host.isUserInteractionEnabled = false
-
-        let image = RemoteImageView()
-        image.placeholderIcon = "person.crop.circle.fill"
-        image.backgroundColor = .clear
-        host.addFilling(image)
-        image.setImage(url: item.avatarURL)
-
-        NSLayoutConstraint.activate([
-            host.widthAnchor.constraint(equalToConstant: 40),
-            host.heightAnchor.constraint(equalToConstant: 40),
-        ])
-        return host
+        return AvatarImageView(url: item.avatarURL, size: 44)
     }
 
     private static func accessibilityText(item: BiliMessageItem, isUnread: Bool) -> String {
@@ -414,7 +433,7 @@ final class MessageSkeletonRowView: UIView {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let circle = SkeletonBlockView(cornerRadius: 20)
+        let circle = SkeletonBlockView(cornerRadius: 22)
         let bar1 = SkeletonBlockView(cornerRadius: 4)
         let bar2 = SkeletonBlockView(cornerRadius: 4)
 
@@ -431,14 +450,14 @@ final class MessageSkeletonRowView: UIView {
         addSubview(row)
 
         NSLayoutConstraint.activate([
-            circle.widthAnchor.constraint(equalToConstant: 40),
-            circle.heightAnchor.constraint(equalToConstant: 40),
+            circle.widthAnchor.constraint(equalToConstant: 44),
+            circle.heightAnchor.constraint(equalToConstant: 44),
             bar1.widthAnchor.constraint(equalToConstant: 132),
             bar1.heightAnchor.constraint(equalToConstant: 14),
             bar2.widthAnchor.constraint(equalToConstant: 215),
             bar2.heightAnchor.constraint(equalToConstant: 14),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MessageRowView.avatarInset),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -463,7 +482,7 @@ final class MessageStateView: UIView {
             systemName: icon,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
         ))
-        iconView.tintColor = BiliUI.ink3
+        iconView.tintColor = AppleUI.Role.textTertiary
         iconView.contentMode = .center
         iconView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -471,7 +490,12 @@ final class MessageStateView: UIView {
             iconView.heightAnchor.constraint(equalToConstant: 40),
         ])
 
-        let titleLabel = UILabel.bili(title, .rowName(false), color: BiliUI.ink2, alignment: .center)
+        let titleLabel = UILabel(
+            text: title,
+            font: AppleUI.font(AppleUI.Typeface.body),
+            color: AppleUI.Role.textSecondary,
+            alignment: .center
+        )
         let stack = UIStackView(arrangedSubviews: [iconView, titleLabel])
         stack.axis = .vertical
         stack.alignment = .center
@@ -479,7 +503,13 @@ final class MessageStateView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         if let message, !message.isEmpty {
-            let messageLabel = UILabel.bili(message, .sub12, color: BiliUI.ink3, lines: 0, alignment: .center)
+            let messageLabel = UILabel(
+                text: message,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textTertiary,
+                lines: 0,
+                alignment: .center
+            )
             stack.addArrangedSubview(messageLabel)
         }
 
@@ -487,11 +517,16 @@ final class MessageStateView: UIView {
             let control = ActionControl(pressScale: nil, haptic: false, onTap: action)
             let capsule = UIView()
             capsule.translatesAutoresizingMaskIntoConstraints = false
-            capsule.backgroundColor = BiliUI.pink
+            capsule.backgroundColor = AppleUI.Role.brand
             capsule.layer.cornerRadius = 16
             capsule.layer.cornerCurve = .continuous
             capsule.isUserInteractionEnabled = false
-            let label = UILabel.bili(actionTitle, .tag13, color: .white, alignment: .center)
+            let label = UILabel(
+                text: actionTitle,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.onBrand,
+                alignment: .center
+            )
             label.isUserInteractionEnabled = false
             capsule.addFilling(label)
             control.addFilling(capsule, insets: UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0))

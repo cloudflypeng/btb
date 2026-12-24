@@ -1,12 +1,18 @@
 import UIKit
 
-/// 动态图片网格（`MobileDynamicImageGrid` 的 UIKit 版）。
+/// 动态图片网格（规格 3.3）。
 ///
-/// - 单张：按原图比例自适应（无比例时 16:9），高 ≤ 320、圆角 8、左对齐；
-/// - 多张：最多 3 列（列数 = min(数量, 3)）、间距 4、方形、圆角 6。
+/// - 单张：撑满宽度、16:9、圆角 8；
+/// - 多张：最多 9 张、3 列、间距 4、1:1、圆角 8；
+/// - 点按单张 / 单格 → `onSelect(pictures, index)`（全屏查看器）。
 final class DynamicImageGridView: UIView {
     private let pictures: [DynamicPicture]
     private let onSelect: (([DynamicPicture], Int) -> Void)?
+
+    /// 最多显示 9 张。
+    private var visiblePictures: [DynamicPicture] {
+        Array(pictures.prefix(9))
+    }
 
     init(pictures: [DynamicPicture], onSelect: (([DynamicPicture], Int) -> Void)? = nil) {
         self.pictures = pictures
@@ -19,15 +25,16 @@ final class DynamicImageGridView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func build() {
-        guard !pictures.isEmpty else { return }
-        if pictures.count == 1, let picture = pictures.first {
-            buildSingle(picture)
+        let pics = visiblePictures
+        guard !pics.isEmpty else { return }
+        if pics.count == 1 {
+            buildSingle(pics[0])
         } else {
-            buildGrid()
+            buildGrid(pics)
         }
     }
 
-    // MARK: 单张
+    // MARK: 单张（撑满宽度、16:9、圆角 8）
 
     private func buildSingle(_ picture: DynamicPicture) {
         let image = makeImage(url: picture.url)
@@ -36,21 +43,12 @@ final class DynamicImageGridView: UIView {
         image.clipsToBounds = true
         addSubview(image)
 
-        let ratio = aspectRatio(picture)
-        let fillWidth = image.widthAnchor.constraint(equalTo: widthAnchor)
-        fillWidth.priority = UILayoutPriority(750)
-        let capHeight = image.heightAnchor.constraint(equalToConstant: 320)
-        capHeight.priority = UILayoutPriority(749)
-
         NSLayoutConstraint.activate([
             image.topAnchor.constraint(equalTo: topAnchor),
             image.bottomAnchor.constraint(equalTo: bottomAnchor),
             image.leadingAnchor.constraint(equalTo: leadingAnchor),
-            image.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            image.heightAnchor.constraint(lessThanOrEqualToConstant: 320),
-            image.widthAnchor.constraint(equalTo: image.heightAnchor, multiplier: ratio),
-            fillWidth,
-            capHeight,
+            image.trailingAnchor.constraint(equalTo: trailingAnchor),
+            image.heightAnchor.constraint(equalTo: image.widthAnchor, multiplier: 9.0 / 16.0),
         ])
 
         if let onSelect {
@@ -72,10 +70,9 @@ final class DynamicImageGridView: UIView {
         }
     }
 
-    // MARK: 多张
+    // MARK: 多张（3 列、间距 4、1:1、圆角 8）
 
-    private func buildGrid() {
-        let columns = min(pictures.count, 3)
+    private func buildGrid(_ pics: [DynamicPicture]) {
         let rows = UIStackView()
         rows.axis = .vertical
         rows.alignment = .fill
@@ -84,7 +81,7 @@ final class DynamicImageGridView: UIView {
         addSubview(rows)
 
         var index = 0
-        while index < pictures.count {
+        while index < pics.count {
             let row = UIStackView()
             row.axis = .horizontal
             row.alignment = .fill
@@ -92,13 +89,11 @@ final class DynamicImageGridView: UIView {
             row.spacing = 4
             row.translatesAutoresizingMaskIntoConstraints = false
 
-            for _ in 0..<columns {
+            for _ in 0..<3 {
                 let cell = UIView()
                 cell.translatesAutoresizingMaskIntoConstraints = false
-                if index < pictures.count {
-                    let picture = pictures[index]
-                    let tile = makeTile(picture, index: index)
-                    cell.addFilling(tile)
+                if index < pics.count {
+                    cell.addFilling(makeTile(pics[index], index: index))
                     index += 1
                 }
                 cell.heightAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
@@ -130,12 +125,13 @@ final class DynamicImageGridView: UIView {
             tile = UIView()
             tile.translatesAutoresizingMaskIntoConstraints = false
         }
-        tile.layer.cornerRadius = 6
+        tile.layer.cornerRadius = 8
         tile.layer.cornerCurve = .continuous
         tile.clipsToBounds = true
-        tile.backgroundColor = BiliUI.canvasAlt
+        tile.backgroundColor = AppleUI.Role.surface3
 
         let image = makeImage(url: picture.url)
+        image.backgroundColor = .clear
         tile.addFilling(image)
         return tile
     }
@@ -145,10 +141,5 @@ final class DynamicImageGridView: UIView {
         image.placeholderIcon = "photo"
         image.setImage(url: url)
         return image
-    }
-
-    private func aspectRatio(_ picture: DynamicPicture) -> CGFloat {
-        guard picture.width > 0, picture.height > 0 else { return 16.0 / 9.0 }
-        return CGFloat(picture.width) / CGFloat(picture.height)
     }
 }

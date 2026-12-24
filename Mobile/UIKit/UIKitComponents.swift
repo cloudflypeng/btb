@@ -420,3 +420,311 @@ extension UILabel {
         UILabel(text: text, font: AppleUI.font(spec, numeric: numeric), color: color, lines: lines, alignment: alignment)
     }
 }
+
+// MARK: - 信息流卡片通用组件（动态 / 动态详情 / 消息列表共用）
+//
+// 卡片语言与首页、播放页一致：只用 `AppleUI.Role` 颜色、`AppleUI.Semantic` /
+// `AppleUI.Typeface` 字体、`AppleUI.Metric` 间距；封面圆角 12 continuous、无阴影、
+// 无自定义卡片底色；图标按钮命中区 ≥ 44。
+
+/// 1pt 发丝线（`AppleUI.Role.hairline`），宽度由约束决定。
+final class FeedHairlineView: UIView {
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = AppleUI.Role.hairline
+        isUserInteractionEnabled = false
+        heightAnchor.constraint(equalToConstant: 1).isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// 16:9 封面：圆角 12 continuous + 右下时长角标（复用 `ShelfDurationBadgeView`）。
+final class FeedCoverView: UIView {
+    init(url: URL?, durationText: String? = nil, placeholderIcon: String = "play.rectangle") {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isUserInteractionEnabled = false
+        backgroundColor = AppleUI.Role.surface3
+        layer.cornerRadius = AppleUI.Metric.coverRadius
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+
+        let image = RemoteImageView()
+        image.placeholderIcon = placeholderIcon
+        image.backgroundColor = .clear
+        image.setImage(url: url)
+        addFilling(image)
+
+        if let durationText, !durationText.isEmpty {
+            let badge = ShelfDurationBadgeView(text: durationText)
+            addSubview(badge)
+            NSLayoutConstraint.activate([
+                badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+                badge.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            ])
+        }
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalTo: widthAnchor, multiplier: 9.0 / 16.0),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// 图标动作按钮：图标 16 + 可选数字；命中区 ≥ 44；按下 0.7 alpha + light 触感。
+final class FeedIconButton: UIControl {
+    private let iconView = UIImageView()
+    private let label = UILabel()
+    private let stack = UIStackView()
+    var onTap: (() -> Void)?
+
+    init(symbol: String, text: String? = nil, tint: UIColor, onTap: (() -> Void)? = nil) {
+        self.onTap = onTap
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.contentMode = .scaleAspectFit
+        iconView.isUserInteractionEnabled = false
+        iconView.tintColor = tint
+        iconView.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+        )
+
+        label.font = AppleUI.font(AppleUI.Typeface.caption, numeric: true)
+        label.textColor = tint
+        label.text = text
+        label.isUserInteractionEnabled = false
+        label.isHidden = (text ?? "").isEmpty
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(iconView)
+        stack.addArrangedSubview(label)
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 20),
+            iconView.heightAnchor.constraint(equalToConstant: 20),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: AppleUI.Metric.hitArea),
+            heightAnchor.constraint(equalToConstant: AppleUI.Metric.hitArea),
+        ])
+
+        addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+        addTarget(self, action: #selector(handleDown), for: .touchDown)
+        addTarget(self, action: #selector(handleUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setSymbol(_ symbol: String) {
+        iconView.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+        )
+    }
+
+    func setText(_ text: String?) {
+        label.text = text
+        label.isHidden = (text ?? "").isEmpty
+    }
+
+    func setTint(_ color: UIColor) {
+        iconView.tintColor = color
+        label.textColor = color
+    }
+
+    @objc private func handleTap() { onTap?() }
+
+    @objc private func handleDown() {
+        MobileHaptics.light()
+        UIView.animate(withDuration: 0.1, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.alpha = 0.7
+        }
+    }
+
+    @objc private func handleUp() {
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.alpha = 1
+        }
+    }
+}
+
+/// 省略号按钮：ellipsis 16 三级文字色，命中区 44（菜单由调用方给）。
+final class FeedEllipsisButton: UIButton {
+    init(menu: UIMenu? = nil) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        showsMenuAsPrimaryAction = true
+        self.menu = menu
+        setImage(
+            UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)),
+            for: .normal
+        )
+        tintColor = AppleUI.Role.textTertiary
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: AppleUI.Metric.hitArea),
+            heightAnchor.constraint(equalToConstant: AppleUI.Metric.hitArea),
+        ])
+        accessibilityLabel = "更多操作"
+        accessibilityTraits = .button
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// 卡片头行：36 圆头像 + 昵称 15 Semibold + 13 灰时间行 + 右侧可选控件。
+final class FeedAuthorHeaderView: UIView {
+    private let avatar: AvatarImageView
+
+    init(
+        avatarURL: URL?,
+        name: String,
+        metaText: String,
+        badge: UIView? = nil,
+        trailing: UIView? = nil,
+        onTapAuthor: (() -> Void)? = nil
+    ) {
+        avatar = AvatarImageView(url: avatarURL, size: 36)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        addFilling(row)
+
+        let avatarHost: UIView
+        if let onTapAuthor {
+            let control = FeedTapControl(onTap: onTapAuthor)
+            control.addFilling(avatar)
+            control.isAccessibilityElement = true
+            control.accessibilityLabel = name
+            control.accessibilityTraits = .button
+            avatarHost = control
+        } else {
+            avatarHost = avatar
+        }
+        avatarHost.setContentHuggingPriority(.required, for: .horizontal)
+        avatarHost.setContentCompressionResistancePriority(.required, for: .horizontal)
+        row.addArrangedSubview(avatarHost)
+
+        let info = UIStackView()
+        info.axis = .vertical
+        info.alignment = .leading
+        info.spacing = 2
+        info.translatesAutoresizingMaskIntoConstraints = false
+        info.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let nameRow = UIStackView()
+        nameRow.axis = .horizontal
+        nameRow.alignment = .center
+        nameRow.spacing = 6
+        nameRow.translatesAutoresizingMaskIntoConstraints = false
+        let nameLabel = UILabel(
+            text: name,
+            font: AppleUI.semanticFont(.subheadline, weight: .semibold),
+            color: AppleUI.Role.textPrimary
+        )
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameRow.addArrangedSubview(nameLabel)
+        if let badge {
+            nameRow.addArrangedSubview(badge)
+        }
+        info.addArrangedSubview(nameRow)
+
+        if !metaText.isEmpty {
+            let meta = UILabel(
+                text: metaText,
+                font: AppleUI.Semantic.meta,
+                color: AppleUI.Role.textSecondary
+            )
+            meta.lineBreakMode = .byTruncatingTail
+            info.addArrangedSubview(meta)
+        }
+        row.addArrangedSubview(info)
+
+        let spacer = UIView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        row.addArrangedSubview(spacer)
+
+        if let trailing {
+            trailing.setContentHuggingPriority(.required, for: .horizontal)
+            trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+            row.addArrangedSubview(trailing)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// 整块可点、按下 0.7 alpha + light 触感的容器（子视图不抢触摸）。
+final class FeedTapControl: UIControl {
+    var onTap: (() -> Void)?
+
+    init(onTap: (() -> Void)? = nil) {
+        self.onTap = onTap
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+        addTarget(self, action: #selector(handleDown), for: .touchDown)
+        addTarget(self, action: #selector(handleUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01 else { return nil }
+        return bounds.contains(point) ? self : nil
+    }
+
+    @objc private func handleTap() { onTap?() }
+
+    @objc private func handleDown() {
+        MobileHaptics.light()
+        UIView.animate(withDuration: 0.1, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.alpha = 0.7
+        }
+    }
+
+    @objc private func handleUp() {
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.alpha = 1
+        }
+    }
+}
+
+extension UIView {
+    /// 在本视图上盖一层整块可点的控件，返回容器（尺寸由本视图决定）。
+    ///
+    /// 封面这类展示视图本身 `isUserInteractionEnabled == false`，
+    /// 直接往里加控件点不到，所以统一走这层容器。
+    func feedTappable(_ control: UIView) -> UIView {
+        let host = UIView()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        host.addFilling(self)
+        host.addFilling(control)
+        return host
+    }
+}

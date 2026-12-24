@@ -66,7 +66,7 @@ final class MobileMessageViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BiliUI.canvas
+        view.backgroundColor = AppleUI.Role.background
         buildHeader()
         buildTable()
         armModel()
@@ -108,8 +108,8 @@ final class MobileMessageViewController: UIViewController {
 
         let header = MessageTopHeaderView(
             title: "消息",
-            font: AppleUI.font(AppleUI.Typeface.sectionTitle),
-            color: AppleUI.label,
+            font: AppleUI.Semantic.sectionTitle,
+            color: AppleUI.Role.textPrimary,
             showsBack: false,
             trailing: moreButton,
             trailingInset: 1,
@@ -133,7 +133,7 @@ final class MobileMessageViewController: UIViewController {
 
     private func buildTable() {
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = BiliUI.canvas
+        tableView.backgroundColor = AppleUI.Role.background
         tableView.separatorStyle = .none
         tableView.allowsSelection = false
         tableView.rowHeight = UITableView.automaticDimension
@@ -151,7 +151,7 @@ final class MobileMessageViewController: UIViewController {
         tableView.register(MessageHostCell.self, forCellReuseIdentifier: "MessageHostCell")
         view.addSubview(tableView)
 
-        refreshControl.tintColor = BiliUI.pink
+        refreshControl.tintColor = AppleUI.Role.brand
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
 
         footer.autoresizingMask = [.flexibleWidth]
