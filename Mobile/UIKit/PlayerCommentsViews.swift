@@ -341,9 +341,16 @@ final class PlayerCommentRowView: UIView {
     var onReply: (() -> Void)?
     var onCopy: (() -> Void)?
     var onReport: ((Int) -> Void)?
+    /// 长按菜单里的「发评论」（聚焦底部输入框）。
+    var onCompose: (() -> Void)?
+    /// 长按菜单里的「举报」：由页面弹系统理由选择器（红字入口）。
+    var onRequestReport: (() -> Void)?
+
+    /// 当前这条评论（长按菜单要用点赞态）。
+    private let comment: VideoComment
 
     /// 举报理由（与 Mac 端同一套 reason code）。
-    private static let reportReasons: [(title: String, reason: Int)] = [
+    static let reportReasons: [(title: String, reason: Int)] = [
         ("垃圾广告", 1),
         ("色情低俗", 2),
         ("人身攻击", 3),
@@ -352,6 +359,7 @@ final class PlayerCommentRowView: UIView {
     ]
 
     init(comment: VideoComment, isEnabled: Bool, isExpanded: Bool) {
+        self.comment = comment
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -422,7 +430,7 @@ final class PlayerCommentRowView: UIView {
                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)
                 ),
                 font: AppleUI.font(AppleUI.Typeface.meta),
-                color: AppleUI.Role.link,
+                color: AppleUI.Role.brand,
                 spacing: 4,
                 minWidth: 0,
                 minHeight: 28
@@ -453,9 +461,42 @@ final class PlayerCommentRowView: UIView {
             content.topAnchor.constraint(equalTo: topAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        // 长按 → 系统上下文菜单（发 / 回 / 赞 / 复制 / 举报）。
+        let interaction = UIContextMenuInteraction(delegate: self)
+        addInteraction(interaction)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // MARK: 长按菜单
+
+    /// 长按评论行的系统上下文菜单：发评论 / 回复 / 赞 / 复制 / 举报（举报是系统红字）。
+    func makeContextMenu() -> UIMenu {
+        let compose = UIAction(title: "发评论", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
+            self?.onCompose?()
+        }
+        let reply = UIAction(title: "回复", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
+            self?.onReply?()
+        }
+        let like = UIAction(
+            title: comment.isLiked ? "取消赞" : "赞",
+            image: UIImage(systemName: comment.isLiked ? "hand.thumbsdown" : "hand.thumbsup")
+        ) { [weak self] _ in
+            self?.onLike?()
+        }
+        let copy = UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            self?.onCopy?()
+        }
+        let report = UIAction(
+            title: "举报",
+            image: UIImage(systemName: "exclamationmark.bubble"),
+            attributes: .destructive
+        ) { [weak self] _ in
+            self?.onRequestReport?()
+        }
+        return UIMenu(children: [compose, reply, like, copy, report])
+    }
 
     // MARK: 楼中楼
 
@@ -503,15 +544,25 @@ final class PlayerCommentRowView: UIView {
         row.alignment = .top
         row.spacing = 6
 
-        let avatar = AvatarImageView(url: reply.avatarURL, size: 20)
+        // 楼中楼：整体缩进 32、头像 28、昵称 13、正文 14（最多两行）。
+        let avatar = AvatarImageView(url: reply.avatarURL, size: 28)
         row.addArrangedSubview(avatar)
 
         let text = UIStackView()
         text.axis = .vertical
         text.alignment = .fill
         text.spacing = 2
-        text.addArrangedSubview(UILabel(text: reply.author, font: AppleUI.font(size: 12, weight: .regular), color: AppleUI.label2))
-        text.addArrangedSubview(UILabel(text: reply.message, font: AppleUI.font(size: 13, weight: .regular), color: AppleUI.label2))
+        text.addArrangedSubview(UILabel(
+            text: reply.author,
+            font: AppleUI.font(size: 13, weight: .regular),
+            color: AppleUI.Role.textPrimary
+        ))
+        text.addArrangedSubview(UILabel(
+            text: reply.message,
+            font: AppleUI.font(size: 14, weight: .regular),
+            color: AppleUI.Role.textSecondary,
+            lines: 2
+        ))
         row.addArrangedSubview(text)
         return row
     }
@@ -823,5 +874,41 @@ final class PlayerCommentLoginBar: UIControl {
 
     @objc private func handleTap() {
         onTap?()
+    }
+}
+
+// MARK: - 长按菜单
+
+/// 评论行的系统上下文菜单：发 / 回 / 赞 / 复制 / 举报（举报是系统红字）。
+/// 播放页的评论区与独立评论页共用这一套，两处不会出现两种行样式。
+extension PlayerCommentRowView: UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            return self.makeContextMenu()
+        }
+    }
+}
+
+// MARK: - 举报理由（系统选择器）
+
+extension UIViewController {
+    /// 举报理由：系统 action sheet（红字理由 + 取消在最上）。
+    func presentCommentReportReasons(_ onPick: @escaping (Int) -> Void) {
+        let sheet = UIAlertController(title: "举报", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "取消", style: .default) { _ in })
+        for item in PlayerCommentRowView.reportReasons {
+            sheet.addAction(UIAlertAction(title: item.title, style: .destructive) { _ in
+                onPick(item.reason)
+            })
+        }
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+        }
+        present(sheet, animated: true)
     }
 }

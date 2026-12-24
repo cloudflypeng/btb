@@ -636,6 +636,15 @@ final class MobilePlaybackController: NSObject {
         refreshNowPlaying()
     }
 
+    /// 暂停（弹层 / 投屏前先停画面）。
+    func pause() {
+        guard let player, player.timeControlStatus == .playing else { return }
+        player.pause()
+        isPlaying = false
+        reportProgress(event: "pause", seconds: currentTime)
+        refreshNowPlaying()
+    }
+
     func seek(to seconds: Double) async {
         guard let player else { return }
         let target = min(max(seconds, 0), max(duration - 0.2, 0))

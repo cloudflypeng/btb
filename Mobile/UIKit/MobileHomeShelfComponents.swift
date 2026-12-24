@@ -865,8 +865,8 @@ final class HeroCarouselCell: UICollectionViewCell {
 
 /// 单列列表行：左侧封面 168 宽 16:9 圆角 12（右下时长角标）
 /// → 右侧标题 15 Medium 最多 2 行 → 下方 UP 名 13 灰（榜单类再加播放量）。
-final class VideoListRowCell: UICollectionViewCell {
-    static let reuseID = "VideoListRowCell"
+/// （行内容抽成 `VideoListRowView`，列表页与热门榜共用同一套行样式。）
+final class VideoListRowView: UIView {
 
     private let cover = UIView()
     private let titleLabel: UILabel
@@ -886,29 +886,30 @@ final class VideoListRowCell: UICollectionViewCell {
             lines: 1
         )
         super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
 
         cover.translatesAutoresizingMaskIntoConstraints = false
         cover.layer.cornerRadius = AppleUI.Metric.coverRadius
         cover.layer.cornerCurve = .continuous
         cover.clipsToBounds = true
         cover.backgroundColor = AppleUI.Role.surface3
-        contentView.addSubview(cover)
+        addSubview(cover)
 
         titleLabel.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(titleLabel)
+        addSubview(titleLabel)
 
         metaLabel.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(metaLabel)
+        addSubview(metaLabel)
 
         NSLayoutConstraint.activate([
-            cover.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            cover.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            cover.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            cover.leadingAnchor.constraint(equalTo: leadingAnchor),
+            cover.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            cover.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
             cover.widthAnchor.constraint(equalToConstant: AppleUI.Metric.listCoverW),
             cover.heightAnchor.constraint(equalToConstant: AppleUI.Metric.listCoverW * 9.0 / 16.0),
 
             titleLabel.leadingAnchor.constraint(equalTo: cover.trailingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
             titleLabel.topAnchor.constraint(equalTo: cover.topAnchor),
 
             metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
@@ -919,14 +920,14 @@ final class VideoListRowCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(entry: MobileHomeEntry, showsViewCount: Bool) {
+    /// 填内容。`rank` 不为 nil 时在封面左上角放序号徽章（前三名）。
+    func configure(entry: MobileHomeEntry, showsViewCount: Bool, rank: Int? = nil) {
         let image = RemoteImageView()
         image.setImage(url: entry.video.coverURL)
         cover.subviews.forEach { $0.removeFromSuperview() }
         cover.addFilling(image)
 
         let duration = MobileFormat.durationText(entry.video.durationText)
-        cover.subviews.filter { $0 is ShelfDurationBadgeView }.forEach { $0.removeFromSuperview() }
         if !duration.isEmpty {
             let badge = ShelfDurationBadgeView(text: duration)
             cover.addSubview(badge)
@@ -935,9 +936,35 @@ final class VideoListRowCell: UICollectionViewCell {
                 badge.bottomAnchor.constraint(equalTo: cover.bottomAnchor, constant: -4),
             ])
         }
+        if let rank, rank <= 3 {
+            let badge = ShelfRankBadgeView(rank: rank, size: 20)
+            cover.addSubview(badge)
+            NSLayoutConstraint.activate([
+                badge.leadingAnchor.constraint(equalTo: cover.leadingAnchor, constant: 4),
+                badge.topAnchor.constraint(equalTo: cover.topAnchor, constant: 4),
+            ])
+        }
 
         titleLabel.text = entry.video.title
         let owner = entry.video.ownerName.isEmpty ? "未知 UP 主" : entry.video.ownerName
         metaLabel.text = showsViewCount ? "\(owner) · \(entry.viewText)" : owner
+    }
+}
+
+/// 单列列表行的 cell（承载 `VideoListRowView`）。
+final class VideoListRowCell: UICollectionViewCell {
+    static let reuseID = "VideoListRowCell"
+
+    private let row = VideoListRowView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addFilling(row)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(entry: MobileHomeEntry, showsViewCount: Bool, rank: Int? = nil) {
+        row.configure(entry: entry, showsViewCount: showsViewCount, rank: rank)
     }
 }

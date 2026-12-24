@@ -15,6 +15,10 @@ final class PlayerControlsView: UIView {
     var onToggleFullscreen: (() -> Void)?
     var onOpenShareSheet: (() -> Void)?
     var onCast: (() -> Void)?
+    /// 顶栏「⋯」：系统 action sheet（更多）。
+    var onMore: (() -> Void)?
+    /// 系统投屏控件被按下（先暂停播放）。
+    var onRoutePickerTouch: (() -> Void)?
 
     /// 控件层顶部让开状态栏的高度（竖屏画面顶到屏幕顶时用）。
     var topSafeInset: CGFloat = 0 {
@@ -46,7 +50,6 @@ final class PlayerControlsView: UIView {
     private let dismissButton = UIButton(type: .system)
     private let routePicker = AVRoutePickerView()
     private let moreButton = UIButton(type: .system)
-
     private let pauseIcon = UIImageView(image: UIImage(
         systemName: "play.fill",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 72, weight: .regular)
@@ -58,6 +61,7 @@ final class PlayerControlsView: UIView {
     private let playButton = UIButton(type: .system)
     private let rateButton = UIButton(type: .system)
     private let qualityButton = UIButton(type: .system)
+    private let settingsButton = UIButton(type: .system)
     private let fullscreenButton = UIButton(type: .system)
 
     private var sideInset: CGFloat = 12
@@ -165,6 +169,10 @@ final class PlayerControlsView: UIView {
         routePicker.widthAnchor.constraint(equalToConstant: 44).isActive = true
         routePicker.heightAnchor.constraint(equalToConstant: 44).isActive = true
         routePicker.accessibilityLabel = "投屏"
+        // AVRoutePickerView 不是 UIControl：用不打断内部按钮的点击手势来“先暂停播放”。
+        let routeTap = UITapGestureRecognizer(target: self, action: #selector(handleRoutePickerTouch))
+        routeTap.cancelsTouchesInView = false
+        routePicker.addGestureRecognizer(routeTap)
 
         moreButton.setImage(UIImage(
             systemName: "ellipsis",
@@ -177,13 +185,25 @@ final class PlayerControlsView: UIView {
         moreButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         moreButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         moreButton.accessibilityLabel = "更多"
-        moreButton.showsMenuAsPrimaryAction = true
-        moreButton.menu = buildMoreMenu()
+        moreButton.addAction(UIAction { [weak self] _ in self?.onMore?() }, for: .touchUpInside)
 
         topBar.addArrangedSubview(dismissButton)
         topBar.addArrangedSubview(UIView())
-        topBar.addArrangedSubview(routePicker)
         topBar.addArrangedSubview(moreButton)
+    }
+
+    /// 弹系统路由选择器（AirPlay）：点投屏控件本身会走系统 UI，
+    /// 详情页的「投屏」按钮则用这个方法把同一个控件叫起来。
+    /// 返回 false = 没找到系统按钮（调用方可以回落）。
+    @discardableResult
+    func presentRoutePicker() -> Bool {
+        guard let button = routePicker.subviews.compactMap({ $0 as? UIButton }).first else { return false }
+        button.sendActions(for: .touchUpInside)
+        return true
+    }
+
+    @objc private func handleRoutePickerTouch() {
+        onRoutePickerTouch?()
     }
 
     private func buildPauseIcon() {
@@ -220,6 +240,19 @@ final class PlayerControlsView: UIView {
         qualityButton.showsMenuAsPrimaryAction = true
         qualityButton.menu = buildQualityMenu()
 
+        // 设置（齿轮）：字幕 / 弹幕设置 / 播放设置 / 投屏到电视。
+        configureBarButton(settingsButton)
+        settingsButton.setImage(UIImage(
+            systemName: "gearshape",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
+        ), for: .normal)
+        settingsButton.accessibilityLabel = "播放设置"
+        settingsButton.showsMenuAsPrimaryAction = true
+        settingsButton.menu = buildMoreMenu()
+
+        // 投屏：系统 AVRoutePickerView（点按弹系统路由选择器）。
+        routePicker.translatesAutoresizingMaskIntoConstraints = false
+
         configureBarButton(fullscreenButton)
         fullscreenButton.addAction(UIAction { [weak self] _ in self?.onToggleFullscreen?() }, for: .touchUpInside)
         fullscreenButton.accessibilityLabel = "全屏"
@@ -230,6 +263,8 @@ final class PlayerControlsView: UIView {
         bottomRow.addArrangedSubview(UIView())
         bottomRow.addArrangedSubview(rateButton)
         bottomRow.addArrangedSubview(qualityButton)
+        bottomRow.addArrangedSubview(settingsButton)
+        bottomRow.addArrangedSubview(routePicker)
         bottomRow.addArrangedSubview(fullscreenButton)
 
         bottomStack.addArrangedSubview(bottomRow)
@@ -306,7 +341,7 @@ final class PlayerControlsView: UIView {
                 } else if let first = self.playback.subtitles.first {
                     await self.playback.loadSubtitle(first)
                 }
-                self.moreButton.menu = self.buildMoreMenu()
+                self.settingsButton.menu = self.buildMoreMenu()
             }
         }
         var subtitleChildren: [UIMenuElement] = [subtitleToggle]
@@ -315,7 +350,7 @@ final class PlayerControlsView: UIView {
                 UIAction(title: subtitle.displayLabel, state: playback.selectedSubtitle?.id == subtitle.id ? .on : .off) { [weak self] _ in
                     guard let self else { return }
                     Task { await self.playback.loadSubtitle(subtitle) }
-                    self.moreButton.menu = self.buildMoreMenu()
+                    self.settingsButton.menu = self.buildMoreMenu()
                 }
             }
             if !tracks.isEmpty {
@@ -323,7 +358,7 @@ final class PlayerControlsView: UIView {
                 subtitleChildren.append(UIAction(title: "关闭字幕") { [weak self] _ in
                     guard let self else { return }
                     Task { await self.playback.loadSubtitle(nil) }
-                    self.moreButton.menu = self.buildMoreMenu()
+                    self.settingsButton.menu = self.buildMoreMenu()
                 })
             }
         }
@@ -333,27 +368,27 @@ final class PlayerControlsView: UIView {
             guard let self else { return }
             self.playback.danmakuEnabled.toggle()
             MobileHaptics.selection()
-            self.moreButton.menu = self.buildMoreMenu()
+            self.settingsButton.menu = self.buildMoreMenu()
         }
         let opacityMenu = UIMenu(title: "透明度", children: [0.25, 0.5, 0.75, 1.0].map { value in
             UIAction(title: "\(Int(value * 100))%", state: abs(playback.danmakuOpacity - value) < 0.01 ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.playback.danmakuOpacity = value
-                self.moreButton.menu = self.buildMoreMenu()
+                self.settingsButton.menu = self.buildMoreMenu()
             }
         })
         let fontMenu = UIMenu(title: "字号", children: [0.6, 0.8, 1.0, 1.2, 1.4, 1.6].map { value in
             UIAction(title: Self.fontScaleText(value), state: abs(playback.danmakuFontScale - value) < 0.01 ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.playback.danmakuFontScale = value
-                self.moreButton.menu = self.buildMoreMenu()
+                self.settingsButton.menu = self.buildMoreMenu()
             }
         })
         let speedMenu = UIMenu(title: "速度", children: [0.5, 1.0, 1.5, 2.0].map { value in
             UIAction(title: String(format: "%.1fx", value), state: abs(playback.danmakuSpeed - value) < 0.01 ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.playback.danmakuSpeed = value
-                self.moreButton.menu = self.buildMoreMenu()
+                self.settingsButton.menu = self.buildMoreMenu()
             }
         })
         let danmakuMenu = UIMenu(title: "弹幕设置", children: [danmakuToggle, opacityMenu, fontMenu, speedMenu])
@@ -363,10 +398,10 @@ final class PlayerControlsView: UIView {
             children.append(UIMenu(title: "字幕轨道", children: Array(subtitleChildren.dropFirst(1))))
         }
         children.append(danmakuMenu)
-        children.append(UIAction(title: "播放设置与分享", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+        children.append(UIAction(title: "播放设置", image: UIImage(systemName: "gearshape")) { [weak self] _ in
             self?.onOpenShareSheet?()
         })
-        children.append(UIAction(title: "投屏", image: UIImage(systemName: "airplayvideo")) { [weak self] _ in
+        children.append(UIAction(title: "投屏到电视", image: UIImage(systemName: "tv.and.mediabox")) { [weak self] _ in
             self?.onCast?()
         })
         return UIMenu(title: "", children: children)
@@ -392,7 +427,7 @@ final class PlayerControlsView: UIView {
     }
 
     func refreshMenu() {
-        moreButton.menu = buildMoreMenu()
+        settingsButton.menu = buildMoreMenu()
         rateButton.menu = buildRateMenu()
         qualityButton.menu = buildQualityMenu()
     }
