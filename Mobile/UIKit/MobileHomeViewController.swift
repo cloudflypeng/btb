@@ -71,6 +71,8 @@ final class MobileHomeViewController: UIViewController {
     private var heroItemCount = 0
     /// 当前 hero 标题占一行还是两行（规格 §15 的高度预算）。
     private var heroTitleHeight: CGFloat = 27
+    /// hero 第一张的 id：第一张变了才把页码归零，否则保留当前页。
+    private var heroFirstID: String?
     /// 各货架上一轮的条数。
     private var shelfCounts: [Int] = []
     private var shelfSignatures: [String] = []
@@ -236,7 +238,13 @@ final class MobileHomeViewController: UIViewController {
             guard let self, let part = self.sectionParts[safe: sectionIndex] else { return nil }
             switch part {
             case .hero:
-                return ShelfLayout.heroSection(height: heroHeight)
+                let section = ShelfLayout.heroSection(height: heroHeight)
+                // 正交分页的当前页以布局给的横向偏移为准：分页点跟着当前页走。
+                section.visibleItemsInvalidationHandler = { [weak self] _, offset, env in
+                    guard let self else { return }
+                    self.syncHeroPage(offsetX: offset.x, pageWidth: env.container.contentSize.width)
+                }
+                return section
 
             case .heroDots:
                 let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
@@ -308,12 +316,45 @@ final class MobileHomeViewController: UIViewController {
         guard let scroll else { return }
         heroScrollObservation = scroll.observe(\.contentOffset, options: [.initial, .new]) { [weak self] scrollView, _ in
             guard let self else { return }
+            // 只在滚动停稳后算页码：跟手滚到一半不提前亮，停稳后一次跳到新页。
+            guard !scrollView.isDragging, !scrollView.isDecelerating else { return }
             let width = scrollView.bounds.width
             let count = self.heroEntries().count
             guard width > 0, count > 0 else { return }
             let page = Int((scrollView.contentOffset.x / width).rounded())
             self.setHeroPage(max(0, min(page, count - 1)))
         }
+    }
+
+    /// 停稳后按 offset / 页宽四舍五入算当前页（集合视图会把内层横向滚动的
+    /// 回调转发给 delegate，比 KVO 更可靠）。
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        syncHeroPage(from: scrollView)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        syncHeroPage(from: scrollView)
+    }
+
+    private func syncHeroPage(offsetX: CGFloat, pageWidth: CGFloat) {
+        guard pageWidth > 0 else { return }
+        let count = heroEntries().count
+        guard count > 0 else { return }
+        let page = max(0, min(Int((offsetX / pageWidth).rounded()), count - 1))
+        guard page != heroPage else { return }
+        setHeroPage(page)
+    }
+
+    private func syncHeroPage(from scrollView: UIScrollView) {
+        guard scrollView !== collectionView else { return }
+        let heroHeight = HeroSlideView.totalHeight(forWidth: collectionView.bounds.width, titleHeight: heroTitleHeight)
+        guard abs(scrollView.bounds.width - collectionView.bounds.width) < 2,
+              abs(scrollView.bounds.height - heroHeight) < 2 else { return }
+        let width = scrollView.bounds.width
+        let count = heroEntries().count
+        guard width > 0, count > 0 else { return }
+        let page = Int((scrollView.contentOffset.x / width).rounded())
+        setHeroPage(max(0, min(page, count - 1)))
     }
 
     private func setHeroPage(_ page: Int) {
@@ -485,7 +526,15 @@ final class MobileHomeViewController: UIViewController {
         let signature = entries.map { "\($0.id)#\($0.video.title)" }.joined(separator: ",")
         guard signature != heroSignature else { return }
         heroSignature = signature
-        heroPage = 0
+        // 当前页是独立状态：hero 会分两次刷新（特别关注 → 推荐补足），
+        // 第二次刷新时只要第一张没变就保留用户已经翻到的页，不归零。
+        let firstID = entries.first?.id
+        if heroFirstID != firstID {
+            heroFirstID = firstID
+            heroPage = 0
+        } else {
+            heroPage = max(0, min(heroPage, entries.count - 1))
+        }
         let measured = entries.map { HeroSlideView.titleHeight(for: $0.video.title, width: view.bounds.width) }.max() ?? 27
         if measured != heroTitleHeight {
             heroTitleHeight = measured
@@ -500,7 +549,7 @@ final class MobileHomeViewController: UIViewController {
             collectionView.reloadSections(IndexSet(integer: 0))
             collectionView.reloadSections(IndexSet(integer: 1))
         }
-        if !needsHeroPageRestore {
+        if !needsHeroPageRestore, heroPage == 0 {
             heroOrthogonalScrollView?.setContentOffset(.zero, animated: false)
         }
         bindHeroPagination()
