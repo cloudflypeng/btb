@@ -176,7 +176,6 @@ actor BiliAuth {
 
     /// `auth.qr.generate`: POST `getTVCode` with the anonymous, cookie-less jar.
     func generateQR() async throws -> JSONValue {
-        try requireNativeAppSigning("getTVCode")
         // Mirrors `authQRGenerate`: local_id=0, platform=android, mobi_app=android_hd.
         // The empty Cookie / x-bili-mid headers stand in for Go's `noCookies: true`
         // and `account: "anonymous"`.
@@ -202,7 +201,6 @@ actor BiliAuth {
         guard !authCode.isEmpty else {
             throw BiliNativeError.transport("auth_code is required")
         }
-        try requireNativeAppSigning("qrcodePoll")
         let biliJSON = try await client.call(
             endpoint: "qrcodePoll",
             method: "POST",
@@ -271,7 +269,6 @@ actor BiliAuth {
 
     /// `auth.sms.send`: POST `appSmsCode` with the app-signed form.
     func sendSMS(_ p: BiliParams) async throws -> JSONValue {
-        try requireNativeAppSigning("appSmsCode")
         let tel = Self.digitsOnly(p.string("tel"))
         guard tel.count >= 5 else {
             throw BiliNativeError.transport("tel is required")
@@ -316,7 +313,6 @@ actor BiliAuth {
     /// `auth.sms.login`: POST `logInByAppSms` with a PKCS#1 v1.5 encrypted
     /// device token, then capture cookies/tokens and persist the account.
     func loginSMS(_ p: BiliParams) async throws -> JSONValue {
-        try requireNativeAppSigning("logInByAppSms")
         let tel = Self.digitsOnly(p.string("tel"))
         let code = Self.digitsOnly(p.string("code"))
         let captchaKey = p.string("captcha_key")
@@ -600,13 +596,6 @@ actor BiliAuth {
     /// Suppresses the active account's cookies/headers on anonymous login calls.
     private var anonymousHeaders: [String: String] {
         ["Cookie": "", "x-bili-mid": ""]
-    }
-
-    /// App signing needs the app key that only the Go core carries.
-    private func requireNativeAppSigning(_ endpoint: String) throws {
-        if BiliEndpointRegistry.all[endpoint]?.sign == "app" {
-            throw BiliNativeError.needsEmbeddedCore("接口 \(endpoint) 需要 app 签名")
-        }
     }
 
     // MARK: - Helpers

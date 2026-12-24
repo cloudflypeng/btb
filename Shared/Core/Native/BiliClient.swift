@@ -118,24 +118,31 @@ actor BiliClient {
     }
 
     private func perform(_ spec: BiliRequestSpec) async throws -> JSONValue {
+        let credential = await credentials.active()
+        var queryValues = spec.query
+        var formValues = spec.form
+
         switch spec.sign {
-        case "wbi", "none":
-            break
+        case "wbi":
+            let mixin = try await signingKey()
+            BiliSigner.wbiSign(&queryValues, mixin: mixin)
         case "app":
-            // The app signature needs the app key, which lives in the Go
-            // core. The caller falls back to the embedded core for it.
-            throw BiliNativeError.needsEmbeddedCore("接口需要 app 签名")
+            // The app endpoints sign the form when there is one, the query
+            // otherwise; the access key rides along for a signed-in account.
+            var carrier = formValues ?? queryValues
+            if credential.loggedIn, !credential.accessKey.isEmpty {
+                carrier["access_key"] = [credential.accessKey]
+            }
+            BiliSigner.appSign(&carrier)
+            if formValues != nil {
+                formValues = carrier
+            } else {
+                queryValues = carrier
+            }
         default:
             break
         }
 
-        let credential = await credentials.active()
-        var queryValues = spec.query
-        if spec.sign == "wbi" {
-            let mixin = try await signingKey()
-            BiliSigner.wbiSign(&queryValues, mixin: mixin)
-        }
-        var formValues = spec.form
         if let form = formValues,
            spec.method.uppercased() == "POST",
            credential.loggedIn,

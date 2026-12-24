@@ -76,6 +76,21 @@ enum BiliSigner {
         values["w_rid"] = [md5Hex(payload)]
     }
 
+    /// Adds the app signature: `appkey`, `ts` and the `sign` digest, the
+    /// way the app endpoints expect it.
+    static func appSign(_ values: inout [String: [String]], date: Date = Date()) {
+        values["appkey"] = [BiliAppKey.key]
+        values["ts"] = [String(Int(date.timeIntervalSince1970))]
+        values.removeValue(forKey: "sign")
+        var parts: [String] = []
+        for key in values.keys.sorted() {
+            for value in values[key] ?? [] {
+                parts.append("\(encodeComponent(key))=\(encodeComponent(value))")
+            }
+        }
+        values["sign"] = [md5Hex(parts.joined(separator: "&") + BiliAppKey.secret)]
+    }
+
     /// The MD5 of a string, lowercase hex.
     static func md5Hex(_ value: String) -> String {
         Insecure.MD5.hash(data: Data(value.utf8))
