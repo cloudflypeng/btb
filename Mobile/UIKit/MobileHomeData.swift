@@ -118,17 +118,30 @@ final class MobileHomeShelfModel {
     /// hero：特别关注（tag -10）的 UP 主最新投稿；没有就回落到一条普通推荐。
     func loadHero(model: AppModel) async {
         guard model.coreState == .ready, model.hasAccount else {
-            hero = Array(recommend.prefix(1))
+            hero = Self.heroFill(special: [], recommend: recommend)
             applyHeroTestSeedIfNeeded()
             return
         }
         do {
             let items = try await model.fetchHomeAttentionUpdates()
-            hero = items.isEmpty ? Array(recommend.prefix(1)) : items
+            hero = Self.heroFill(special: items, recommend: recommend)
         } catch {
-            hero = Array(recommend.prefix(1))
+            hero = Self.heroFill(special: [], recommend: recommend)
         }
         applyHeroTestSeedIfNeeded()
+    }
+
+    /// hero 最多 8 张：特别关注优先（按时间倒序），不足 8 张用推荐按顺序补齐，同一视频只出现一次。
+    static let heroMaxCount = 8
+    static func heroFill(special: [MobileHomeEntry], recommend: [MobileHomeEntry]) -> [MobileHomeEntry] {
+        var seen = Set<String>()
+        var result: [MobileHomeEntry] = []
+        for entry in special + recommend where result.count < heroMaxCount {
+            guard !seen.contains(entry.id) else { continue }
+            seen.insert(entry.id)
+            result.append(entry)
+        }
+        return result
     }
 
     /// UI 自测用：启动参数 `-uiTestHeroPages N` 或环境变量
