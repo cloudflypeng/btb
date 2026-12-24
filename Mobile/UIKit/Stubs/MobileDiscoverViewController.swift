@@ -86,6 +86,9 @@ final class MobileDiscoverViewController: UIViewController {
         wire()
         armModel()
         applyModel()
+        // 核心已经 ready 之后才创建这个页面时，coreState 不会再变，
+        // 所以这里主动拉一次；didLoadOnce 保证不会重复拉。
+        startLoadIfNeeded()
         Task { [weak self] in
             guard let self else { return }
             if self.model.hasAccount, !self.model.liveLoaded {
@@ -95,6 +98,7 @@ final class MobileDiscoverViewController: UIViewController {
     }
 
     override func viewWillAppear(_ animated: Bool) {
+        startLoadIfNeeded()
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         if navigationController?.navigationBar.prefersLargeTitles == false {
