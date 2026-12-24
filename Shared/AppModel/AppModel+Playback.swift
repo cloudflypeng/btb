@@ -169,7 +169,7 @@ extension AppModel {
         }
         detailBVID = video.bvid
         isLoadingDetail = true
-        isLoadingRelated = true
+        isLoadingRelated = false
         isLoadingComments = false
         isLoadingAI = true
         detailError = nil
@@ -198,7 +198,6 @@ extension AppModel {
             guard detailBVID == video.bvid else { return }
             detail = info
 
-            async let relatedTask = fetchRelatedVideos(bvid: video.bvid)
             async let tagsTask = fetchVideoTags(bvid: video.bvid)
             async let aiTask = fetchAIConclusion(
                 bvid: video.bvid,
@@ -228,11 +227,6 @@ extension AppModel {
                 relation = await relationTask
                 isLoadingComments = false
             }
-
-            let related = await relatedTask
-            guard detailBVID == video.bvid else { return }
-            relatedVideos = related
-            isLoadingRelated = false
 
             let tags = await tagsTask
             if detailBVID == video.bvid {

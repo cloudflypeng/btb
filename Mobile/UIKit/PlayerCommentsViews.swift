@@ -278,9 +278,13 @@ final class PlayerCommentSkeletonView: UIView {
 
 // MARK: - 评论空态
 
-/// 评论空态：`bubble.left.and.bubble.right` 32 + 「评论还没有内容」+「来发第一条评论」。
+/// 评论空态：`bubble.left.and.bubble.right` 32 + 标题 + 品牌粉动作。
 final class PlayerCommentEmptyView: UIView {
-    init(onAction: @escaping () -> Void) {
+    init(
+        title: String = PlayerCopy.commentsEmptyTitle,
+        actionTitle: String = PlayerCopy.commentsEmptyAction,
+        onAction: @escaping () -> Void
+    ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -296,24 +300,24 @@ final class PlayerCommentEmptyView: UIView {
             icon.heightAnchor.constraint(equalToConstant: 32),
         ])
 
-        let title = UILabel(
-            text: PlayerCopy.commentsEmptyTitle,
+        let titleLabel = UILabel(
+            text: title,
             font: AppleUI.font(size: 13, weight: .regular),
             color: AppleUI.label3,
             alignment: .center
         )
 
         let action = PlayerCommentButton(
-            text: PlayerCopy.commentsEmptyAction,
+            text: actionTitle,
             font: AppleUI.font(size: 13, weight: .regular),
-            color: AppleUI.accent,
+            color: AppleUI.Role.brand,
             minWidth: 0,
             minHeight: AppleUI.Metric.hitArea
         )
         action.onTap = onAction
-        action.accessibilityLabel = PlayerCopy.commentsEmptyAction
+        action.accessibilityLabel = actionTitle
 
-        let stack = UIStackView(arrangedSubviews: [icon, title, action])
+        let stack = UIStackView(arrangedSubviews: [icon, titleLabel, action])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
