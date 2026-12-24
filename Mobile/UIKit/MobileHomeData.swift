@@ -247,7 +247,10 @@ extension AppModel {
                 dynamicVideo: attachment,
                 ownerName: card.author.name,
                 ownerFaceURL: card.author.avatarURL,
-                ownerMid: card.author.mid
+                ownerMid: card.author.mid,
+                publishedAt: card.author.pubTs > 0
+                    ? Date(timeIntervalSince1970: Double(card.author.pubTs))
+                    : nil
             )
             items.append((video, attachment.playText))
         }

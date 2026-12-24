@@ -75,6 +75,9 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
 
     // MARK: - 生命周期
 
+    /// 画面顶到屏幕顶，状态栏叠在画面上 → 用浅色状态栏文字。
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
@@ -159,18 +162,20 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
             infoScroll.isHidden = true
             commentBar.isHidden = true
         } else {
+            // 画面顶到屏幕顶（状态栏叠在画面上），不留白带。
             let top = view.safeAreaInsets.top
             let canvasHeight = (bounds.width * 9 / 16).rounded()
-            canvas.frame = CGRect(x: 0, y: top, width: bounds.width, height: canvasHeight)
+            canvas.frame = CGRect(x: 0, y: 0, width: bounds.width, height: canvasHeight)
+            controls.topSafeInset = top
             infoScroll.isHidden = false
             commentBar.isHidden = infoTab != .comments
             // 底部评论条（输入栏 / 登录提示）占掉的高度 + 键盘高度。
             let barHeight = commentBar.isHidden ? 0 : commentBar.bounds.height
             infoScroll.frame = CGRect(
                 x: 0,
-                y: top + canvasHeight,
+                y: canvasHeight,
                 width: bounds.width,
-                height: max(bounds.height - top - canvasHeight - barHeight - keyboardOverlap, 0)
+                height: max(bounds.height - canvasHeight - barHeight - keyboardOverlap, 0)
             )
         }
         gestureView.allowsDismissDrag = !isLandscape

@@ -95,7 +95,8 @@ struct VideoItem: Identifiable, Hashable, Codable {
         dynamicVideo video: DynamicVideoAttachment,
         ownerName: String,
         ownerFaceURL: URL?,
-        ownerMid: Int64?
+        ownerMid: Int64?,
+        publishedAt: Date? = nil
     ) {
         bvid = video.bvid
         aid = nil
@@ -110,7 +111,7 @@ struct VideoItem: Identifiable, Hashable, Codable {
         likeCount = 0
         durationText = video.durationText
         description = video.desc
-        publishedAt = nil
+        self.publishedAt = publishedAt
     }
 
     init?(search video: SearchVideo) {        guard let bvid = video.bvid, !bvid.isEmpty else { return nil }

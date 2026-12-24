@@ -16,6 +16,12 @@ final class PlayerControlsView: UIView {
     var onOpenShareSheet: (() -> Void)?
     var onCast: (() -> Void)?
 
+    /// 控件层顶部让开状态栏的高度（竖屏画面顶到屏幕顶时用）。
+    var topSafeInset: CGFloat = 0 {
+        didSet { topBarTopConstraint?.constant = topSafeInset + 2 }
+    }
+    private var topBarTopConstraint: NSLayoutConstraint?
+
     var isFullscreen = false {
         didSet {
             sideInset = isFullscreen ? 20 : 12
@@ -88,7 +94,6 @@ final class PlayerControlsView: UIView {
             scrimHost.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrimHost.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            topBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: sideInset),
             topBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -sideInset),
             topBar.heightAnchor.constraint(equalToConstant: 44),
@@ -103,6 +108,9 @@ final class PlayerControlsView: UIView {
 
         updateScrim()
         refresh()
+        // 记下顶栏的垂直约束，顶部安全区变化时直接改 constant。
+        topBarTopConstraint = topBar.topAnchor.constraint(equalTo: topAnchor, constant: topSafeInset + 2)
+        topBarTopConstraint?.isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
