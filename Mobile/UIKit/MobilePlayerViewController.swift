@@ -360,7 +360,9 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         actionStack.translatesAutoresizingMaskIntoConstraints = false
         actionStack.axis = .horizontal
         actionStack.alignment = .top
-        actionStack.distribution = .fillEqually
+        // 四个 44pt 宽的项目等距分布：首项圆心在 16+22=38，末项圆心在 W-16-22，
+        // 中间圆心等距（与页边 16 的控件行 / 简介对齐）。
+        actionStack.distribution = .equalSpacing
         actionStack.spacing = 0
         actionContainer.translatesAutoresizingMaskIntoConstraints = false
         actionContainer.addSubview(actionStack)

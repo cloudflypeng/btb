@@ -300,6 +300,8 @@ final class PlayerDetailActionButton: UIButton {
         addSubview(stack)
 
         NSLayoutConstraint.activate([
+            // 按钮与 44 圆同宽：操作行用 equalSpacing 时圆心即等距且贴 16 页边。
+            widthAnchor.constraint(equalToConstant: 44),
             circle.widthAnchor.constraint(equalToConstant: 44),
             circle.heightAnchor.constraint(equalToConstant: 44),
             glyphView.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
