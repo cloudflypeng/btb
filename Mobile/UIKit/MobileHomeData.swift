@@ -112,6 +112,7 @@ final class MobileHomeShelfModel {
         if hero.isEmpty {
             hero = Array(recommend.prefix(1))
         }
+        applyHeroTestSeedIfNeeded()
     }
 
     /// hero：特别关注（tag -10）的 UP 主最新投稿；没有就回落到一条普通推荐。
@@ -126,6 +127,23 @@ final class MobileHomeShelfModel {
         } catch {
             hero = Array(recommend.prefix(1))
         }
+        applyHeroTestSeedIfNeeded()
+    }
+
+    /// UI 自测用：启动参数 `-uiTestHeroPages N` 时给 hero 补 N-1 条普通推荐，
+    /// 用来在没有多条特别关注更新时验证轮播的分页点与切页。仅 DEBUG 生效。
+    private func applyHeroTestSeedIfNeeded() {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        let args = ProcessInfo.processInfo.arguments
+        var pages = env["BTB_UI_TEST_HERO_PAGES"].flatMap(Int.init)
+        if pages == nil, let index = args.firstIndex(of: "-uiTestHeroPages"), index + 1 < args.count {
+            pages = Int(args[index + 1])
+        }
+        guard let pages, pages > 1 else { return }
+        guard hero.count == 1, recommend.count >= pages else { return }
+        hero.append(contentsOf: recommend.prefix(pages - 1))
+        #endif
     }
 
     /// 热门视频：`video.hot` 第一页，按播放量降序，前 3 名带序号。
@@ -265,16 +283,30 @@ extension AppModel {
     ///
     /// 特别关注名单走 `user.follow_tag_members`（tag -10），再从关注动态里筛出这些 UP 主的投稿。
     func fetchHomeAttentionUpdates() async throws -> [MobileHomeEntry] {
-        let specials = await specialFollowMidsForBadges()
-        guard !specials.isEmpty else { return [] }
-        let page = try await fetchHomeFollowPage(offset: nil)
-        var result: [MobileHomeEntry] = []
-        for item in page.items {
-            guard let mid = item.video.ownerMid, specials.contains(mid) else { continue }
-            result.append(MobileHomeEntry(video: item.video, viewText: item.playText))
-            if result.count >= 8 { break }
+        let ordered = await specialFollowOrderedMids()
+        guard !ordered.isEmpty else { return [] }
+
+        // 一张 hero = 一位特别关注 UP 主的最新投稿（规格 §7.1）。
+        // 并发取前 6 位，各取最新一条；保持特别关注的原始顺序。
+        let mids = Array(ordered.prefix(6))
+        var collected: [(Int64, MobileHomeEntry)] = []
+        await withTaskGroup(of: (Int64, MobileHomeEntry)?.self) { group in
+            for mid in mids {
+                group.addTask { [weak self] in
+                    guard let self else { return nil }
+                    guard let videos = try? await self.fetchUPVideos(mid: mid, page: 1),
+                          let video = videos.first else { return nil }
+                    return (mid, MobileHomeEntry(video: video))
+                }
+            }
+            for await value in group {
+                if let value { collected.append(value) }
+            }
         }
-        return result
+        let order = Dictionary(uniqueKeysWithValues: mids.enumerated().map { ($1, $0) })
+        return collected
+            .sorted { (order[$0.0] ?? 0) < (order[$1.0] ?? 0) }
+            .map { $0.1 }
     }
 }
 

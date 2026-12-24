@@ -170,6 +170,10 @@ final class MobileHomeViewController: UIViewController {
         collectionView.backgroundColor = AppleUI.Role.background
         collectionView.alwaysBounceVertical = true
         collectionView.showsVerticalScrollIndicator = false
+        // 横向手势留给内层（hero 轮播、横滑货架）：
+        // 外层开始滚动时不取消已经落在内层 collection view 上的触摸，否则横滑货架滑不动。
+        collectionView.isDirectionalLockEnabled = true
+        collectionView.canCancelContentTouches = false
         collectionView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: AppleUI.Metric.contentBottomInset, right: 0)
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.dataSource = self

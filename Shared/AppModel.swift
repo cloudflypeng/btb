@@ -298,6 +298,8 @@ final class AppModel {
     var followSearchInput = ""
     var followSearchKeyword = ""
     var specialFollowMids: Set<Int64> = []
+    /// 特别关注 UP 主（保持接口返回的顺序，用于首页 hero 逐个取最新投稿）。
+    var specialFollowMidsOrdered: [Int64] = []
     var specialFollowMidsLoaded = false
     var followers: [FollowingUP] = []
     var followersTotal = 0

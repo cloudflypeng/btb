@@ -414,10 +414,18 @@ extension AppModel {
               response.code == 0 else {
             return []
         }
-        let mids = Set((response.data ?? []).compactMap { $0.mid })
+        let ordered = (response.data ?? []).compactMap { $0.mid }
+        let mids = Set(ordered)
         specialFollowMids = mids
+        specialFollowMidsOrdered = ordered
         specialFollowMidsLoaded = true
         return mids
+    }
+
+    /// 特别关注 UP 主的有序列表（首页 hero 逐个取最新投稿用）。
+    func specialFollowOrderedMids() async -> [Int64] {
+        _ = await specialFollowMidsForBadges()
+        return specialFollowMidsOrdered
     }
 
     func resetSocial() {

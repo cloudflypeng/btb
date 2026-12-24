@@ -256,6 +256,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         infoScroll.alwaysBounceVertical = true
         infoScroll.delegate = self
         infoScroll.keyboardDismissMode = .interactive
+        // 相关推荐是横滑货架：外层滚动时不取消落在内层的触摸。
+        infoScroll.canCancelContentTouches = false
         view.addSubview(infoScroll)
 
         infoStack.axis = .vertical

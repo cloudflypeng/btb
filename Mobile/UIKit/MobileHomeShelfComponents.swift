@@ -556,12 +556,12 @@ final class HeroCarouselView: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: ShelfLayout.heroCarousel())
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: HeroCarouselView.makeLayout())
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.showsVerticalScrollIndicator = false
-        collectionView.isPagingEnabled = false
+        collectionView.isPagingEnabled = true
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.dataSource = self
         collectionView.delegate = self
@@ -588,6 +588,29 @@ final class HeroCarouselView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        collectionView.yieldHorizontalGestureToInnerScroll()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 一屏一张：item 宽度等于可视宽度。
+        if let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout {
+            layout.itemSize = collectionView.bounds.size
+        }
+    }
+
+    /// hero 用 flow layout + 分页：一屏一张，横向滑动切页。
+    static func makeLayout() -> UICollectionViewFlowLayout {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        layout.sectionInset = .zero
+        return layout
+    }
 
     func configure(entries: [MobileHomeEntry]) {
         self.entries = entries
@@ -689,7 +712,7 @@ final class ShelfCollectionView: UIView, UICollectionViewDataSource, UICollectio
 
         collectionView = UICollectionView(
             frame: .zero,
-            collectionViewLayout: ShelfLayout.horizontalShelf(itemHeight: ShelfStyle.standard.cardHeight)
+            collectionViewLayout: ShelfCollectionView.makeLayout(itemHeight: ShelfStyle.standard.cardHeight)
         )
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
@@ -706,13 +729,34 @@ final class ShelfCollectionView: UIView, UICollectionViewDataSource, UICollectio
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        collectionView.yieldHorizontalGestureToInnerScroll()
+    }
+
+    /// 货架用 flow layout：卡宽 150、间距 12、左右边距 20，横向滚动，两端不吸附。
+    static func makeLayout(itemHeight: CGFloat) -> UICollectionViewFlowLayout {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.itemSize = CGSize(width: AppleUI.Metric.shelfCardW, height: itemHeight)
+        layout.minimumLineSpacing = AppleUI.Metric.cardSpacing
+        layout.minimumInteritemSpacing = 0
+        layout.sectionInset = UIEdgeInsets(
+            top: 0,
+            left: AppleUI.Metric.pageMargin,
+            bottom: 0,
+            right: AppleUI.Metric.pageMargin
+        )
+        return layout
+    }
+
     /// 设置货架内容：`showsLoginPrompt` 为真时只显示登录引导卡。
     func configure(entries: [MobileHomeEntry], style: ShelfStyle, showsLoginPrompt: Bool) {
         self.entries = entries
         self.style = style
         self.showsLoginPrompt = showsLoginPrompt
         collectionView.setCollectionViewLayout(
-            ShelfLayout.horizontalShelf(itemHeight: style.cardHeight),
+            ShelfCollectionView.makeLayout(itemHeight: style.cardHeight),
             animated: false
         )
         collectionView.reloadData()
