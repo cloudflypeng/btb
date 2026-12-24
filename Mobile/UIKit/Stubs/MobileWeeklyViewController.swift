@@ -5,6 +5,7 @@ import UIKit
 final class MobileWeeklyViewController: UIViewController {
 
     private let contentHost = UIView()
+    private let subtitleBar = UIView()
     private var header: LandingHeaderView!
 
     private var isLoading = true
@@ -35,12 +36,29 @@ final class MobileWeeklyViewController: UIViewController {
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(contentHost)
 
+        // 副标题条：固定在页头下方（不随列表滚动），避免文字被页头切掉半行。
+        subtitleBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(subtitleBar)
+        let subtitle = UILabel.bili(LandingCopy.weeklySubtitle, .caption, color: BiliUI.ink3)
+        subtitle.translatesAutoresizingMaskIntoConstraints = false
+        subtitleBar.addSubview(subtitle)
+        NSLayoutConstraint.activate([
+            subtitle.topAnchor.constraint(equalTo: subtitleBar.topAnchor, constant: 10),
+            subtitle.leadingAnchor.constraint(equalTo: subtitleBar.leadingAnchor, constant: 16),
+            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: subtitleBar.trailingAnchor, constant: -16),
+            subtitle.bottomAnchor.constraint(equalTo: subtitleBar.bottomAnchor, constant: -10),
+        ])
+
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            contentHost.topAnchor.constraint(equalTo: header.bottomAnchor),
+            subtitleBar.topAnchor.constraint(equalTo: header.bottomAnchor),
+            subtitleBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            subtitleBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            contentHost.topAnchor.constraint(equalTo: subtitleBar.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             contentHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -125,6 +143,9 @@ final class MobileWeeklyViewController: UIViewController {
 
     private func makeList() -> UIView {
         let scroll = discoverScrollView()
+        // 副标题紧贴页头：不让系统自动调整内边距，否则文字会被页头切掉半行。
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset = .zero
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(handleRefresh(_:)), for: .valueChanged)
         scroll.refreshControl = refresh
@@ -134,18 +155,7 @@ final class MobileWeeklyViewController: UIViewController {
         stack.alignment = .fill
         stack.spacing = 0
 
-        // 副标题
-        let subtitleHost = UIView()
-        subtitleHost.translatesAutoresizingMaskIntoConstraints = false
-        let subtitle = UILabel.bili(LandingCopy.weeklySubtitle, .caption, color: BiliUI.ink3)
-        subtitleHost.addSubview(subtitle)
-        NSLayoutConstraint.activate([
-            subtitle.topAnchor.constraint(equalTo: subtitleHost.topAnchor, constant: 8),
-            subtitle.leadingAnchor.constraint(equalTo: subtitleHost.leadingAnchor, constant: 16),
-            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: subtitleHost.trailingAnchor, constant: -16),
-            subtitle.bottomAnchor.constraint(equalTo: subtitleHost.bottomAnchor),
-        ])
-        stack.addArrangedSubview(subtitleHost)
+        // 副标题已固定在页头下方（subtitleBar），列表里不再重复。
 
         // 10pt 灰带
         let band = UIView()

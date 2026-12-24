@@ -29,17 +29,16 @@ final class MobileUIShell {
     }
 }
 
-/// 根容器（UIKit）：五个 Tab + 悬浮玻璃胶囊 + 启动遮罩 + toast。
-final class MobileRootViewController: UIViewController {
+/// 根容器（UIKit）：系统原生标签栏（UITabBarController）+ 五个 Tab + 启动遮罩 + toast。
+///
+/// 2026-12-24：底部标签栏改用系统原生组件——根容器是 `UITabBarController`，
+/// 五个 tab 各自一个 `UINavigationController`；iOS 26+ 由系统给 Liquid Glass 悬浮标签栏，
+/// 低版本回落系统传统标签栏。自绘的胶囊 TabBar 已删除。
+final class MobileRootViewController: UITabBarController {
 
     private let shell = MobileUIShell.shared
     private var model: AppModel { shell.model }
     private var router: MobileRouter { shell.legacyRouter }
-
-    private let container = UIView()
-    private let tabBar = MobileTabBarView()
-    private var tabControllers: [MobileTab: UIViewController] = [:]
-    private var currentTab: MobileTab = .home
 
     private var launchOverlay: UIView?
     private var toastView: UIView?
@@ -69,21 +68,9 @@ final class MobileRootViewController: UIViewController {
         super.viewDidLoad()
         UserDefaults.standard.set("viewDidLoad", forKey: "btb.debug.root")
         view.backgroundColor = AppleUI.bg
-        container.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(container)
-        NSLayoutConstraint.activate([
-            container.topAnchor.constraint(equalTo: view.topAnchor),
-            container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            container.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-
-        view.addSubview(tabBar)
-        tabBar.install(in: view, safeBottom: view.safeAreaLayoutGuide.bottomAnchor)
-        tabBar.onSelect = { [weak self] tab in self?.select(tab) }
 
         buildTabs()
-        select(.home, animated: false)
+        applyTabBarAppearance()
 
         shell.root = self
         MobileUIShell.shared.legacyRouter.isPlayerPresented = false
@@ -119,14 +106,54 @@ final class MobileRootViewController: UIViewController {
     // MARK: - Tab 容器
 
     private func buildTabs() {
-        tabControllers[.home] = makeHomeTab()
-        tabControllers[.dynamic] = makeTab(MobileDynamicViewController())
-        tabControllers[.discover] = makeTab(MobileDiscoverViewController())
-        tabControllers[.messages] = makeTab(MobileMessageViewController())
-        tabControllers[.profile] = makeTab(MobileProfileViewController())
+        let tabs: [MobileTab] = MobileTab.allCases
+        var controllers: [UIViewController] = []
+        for tab in tabs {
+            let nav: UINavigationController
+            switch tab {
+            case .home:
+                nav = makeHomeTab()
+            case .dynamic:
+                nav = makeTab(MobileDynamicViewController())
+            case .discover:
+                nav = makeTab(MobileDiscoverViewController())
+            case .messages:
+                nav = makeTab(MobileMessageViewController())
+            case .profile:
+                nav = makeTab(MobileProfileViewController())
+            }
+            controllers.append(nav)
+            let item = UITabBarItem(
+                title: tab.title,
+                image: tab.symbol.flatMap { UIImage(systemName: $0) },
+                selectedImage: nil
+            )
+            item.accessibilityLabel = "\(tab.title)，标签页"
+            // 标签项挂在各自的导航控制器上（不能直接改 tabBarController.tabBar.items）。
+            nav.tabBarItem = item
+        }
+        viewControllers = controllers
+        tabBar.tintColor = AppleUI.accent
+        tabBar.unselectedItemTintColor = AppleUI.label3
+        selectedIndex = 0
     }
 
-    private func makeHomeTab() -> UIViewController {
+    /// 标签栏外观：只改 tint（选中淡粉 / 未选中系统灰阶），背景与材质交给系统。
+    private func applyTabBarAppearance() {
+        let appearance = UITabBarAppearance()
+        appearance.stackedLayoutAppearance.normal.iconColor = AppleUI.label3
+        appearance.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: AppleUI.label3]
+        appearance.stackedLayoutAppearance.selected.iconColor = AppleUI.accent
+        appearance.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: AppleUI.accent]
+        appearance.inlineLayoutAppearance.normal.iconColor = AppleUI.label3
+        appearance.inlineLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: AppleUI.label3]
+        appearance.inlineLayoutAppearance.selected.iconColor = AppleUI.accent
+        appearance.inlineLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: AppleUI.accent]
+        tabBar.standardAppearance = appearance
+        tabBar.scrollEdgeAppearance = appearance
+    }
+
+    private func makeHomeTab() -> UINavigationController {
         let home = MobileHomeViewController(shell: shell)
         let nav = UINavigationController(rootViewController: home)
         nav.navigationBar.prefersLargeTitles = true
@@ -137,7 +164,7 @@ final class MobileRootViewController: UIViewController {
 
     /// 每个 Tab 一个 UINavigationController：根页隐藏系统导航栏、自绘页头；
     /// 被推入的二级页按各自页面决定是否显示系统导航栏（大标题 / inline）。
-    private func makeTab(_ root: UIViewController) -> UIViewController {
+    private func makeTab(_ root: UIViewController) -> UINavigationController {
         let nav = UINavigationController(rootViewController: root)
         nav.navigationBar.prefersLargeTitles = true
         nav.delegate = self
@@ -146,30 +173,16 @@ final class MobileRootViewController: UIViewController {
     }
 
     private func select(_ tab: MobileTab, animated: Bool = true) {
-        if let old = tabControllers[currentTab] {
-            old.willMove(toParent: nil)
-            old.view.removeFromSuperview()
-            old.removeFromParent()
-        }
-        currentTab = tab
-        guard let vc = tabControllers[tab] else { return }
-        addChild(vc)
-        vc.view.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(vc.view)
-        NSLayoutConstraint.activate([
-            vc.view.topAnchor.constraint(equalTo: container.topAnchor),
-            vc.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            vc.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            vc.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        vc.didMove(toParent: self)
-        tabBar.selectedTab = tab
-        updateTabBarVisibility()
+        guard let index = MobileTab.allCases.firstIndex(of: tab) else { return }
+        if selectedIndex == index { return }
+        selectedIndex = index
     }
 
+    /// 推入二级页时收起系统标签栏（与之前自绘胶囊的行为一致）。
     private func updateTabBarVisibility() {
-        let pushed = (tabControllers[currentTab] as? UINavigationController)?.viewControllers.count ?? 0 > 1
-        tabBar.isHiddenBar = pushed || legacyTabBarHidden
+        let nav = viewControllers?[selectedIndex] as? UINavigationController
+        let pushed = (nav?.viewControllers.count ?? 0) > 1
+        tabBar.isHidden = pushed || legacyTabBarHidden
     }
 
     // MARK: - 模型观察
@@ -208,7 +221,10 @@ final class MobileRootViewController: UIViewController {
 
         // tab 角标
         let badge = model.messageUnread?.total ?? 0
-        if tabBar.badge != badge { tabBar.badge = badge }
+        if let messageItem = tabBar.items?.first(where: { $0.title == MobileTab.messages.title }) {
+            let badgeText = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
+            if messageItem.badgeValue != badgeText { messageItem.badgeValue = badgeText }
+        }
 
         // 底栏隐藏（推入页盖住底栏时）
         if legacyTabBarHidden != router.tabBarHidden {
@@ -250,6 +266,7 @@ final class MobileRootViewController: UIViewController {
         overlay.backgroundColor = AppThemeUI.background
         overlay.tag = failure == nil ? 1 : 2
         view.addSubview(overlay)
+        view.bringSubviewToFront(overlay)
         NSLayoutConstraint.activate([
             overlay.topAnchor.constraint(equalTo: view.topAnchor),
             overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),

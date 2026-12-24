@@ -189,9 +189,10 @@ final class MobileProfileViewController: UIViewController {
             texts.addArrangedSubview(uid)
         } else {
             let title = UILabel(
-                text: "登录后查看个人主页",
+                text: "登录查看个人主页",
                 font: AppleUI.font(AppleUI.Typeface.heroTitle),
-                color: AppleUI.label
+                color: AppleUI.label,
+                lines: 2
             )
             title.lineBreakMode = .byTruncatingTail
             title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

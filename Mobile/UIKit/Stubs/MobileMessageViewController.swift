@@ -60,6 +60,7 @@ final class MobileMessageViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let refreshControl = UIRefreshControl()
     private let footer = InfiniteFooterView()
+    private var footerSignature = ""
 
     // MARK: 生命周期
 
@@ -87,6 +88,7 @@ final class MobileMessageViewController: UIViewController {
         super.viewDidLayoutSubviews()
         if let footer = tableView.tableFooterView, footer.frame.width != tableView.bounds.width {
             footer.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52)
+            tableView.tableFooterView = footer
         }
     }
 
@@ -153,6 +155,8 @@ final class MobileMessageViewController: UIViewController {
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
 
         footer.autoresizingMask = [.flexibleWidth]
+        // 作为 tableFooterView 时必须走 frame 布局（Auto Layout 会把宽度算成 0）。
+        footer.translatesAutoresizingMaskIntoConstraints = true
 
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
@@ -378,12 +382,19 @@ final class MobileMessageViewController: UIViewController {
         let hasRows = sections.count > 1 && !sections[1].isEmpty
         if hasRows {
             footer.update(isLoading: false, hasMore: false, failed: false)
-            footer.frame = CGRect(x: 0, y: 0, width: max(tableView.bounds.width, 1), height: 52)
-            if tableView.tableFooterView !== footer {
+            // 页脚必须钉在内容底部：行数变化后重新挂一次，否则会停在第一行旁边。
+            // 宽度也要等于表格宽度，否则「没有更多了」会被挤到屏幕左边。
+            let width = max(tableView.bounds.width, 1)
+            let signature = "\(sections[0].count)-\(sections[1].count)-\(Int(width))"
+            if tableView.tableFooterView !== footer || footerSignature != signature {
+                footer.frame = CGRect(x: 0, y: 0, width: width, height: 52)
+                tableView.tableFooterView = nil
                 tableView.tableFooterView = footer
+                footerSignature = signature
             }
         } else if tableView.tableFooterView != nil {
             tableView.tableFooterView = nil
+            footerSignature = ""
         }
     }
 
