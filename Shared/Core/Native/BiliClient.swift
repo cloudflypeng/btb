@@ -153,18 +153,6 @@ actor BiliClient {
             formValues = form
             formValues?["csrf"] = [credential.csrf]
         }
-        var formValues = spec.form
-        if let form = formValues,
-           spec.method.uppercased() == "POST",
-           credential.loggedIn,
-           spec.base != "app",
-           spec.base != "passport",
-           form["csrf"] == nil,
-           !credential.csrf.isEmpty {
-            formValues = form
-            formValues?["csrf"] = [credential.csrf]
-        }
-
         var request = URLRequest(url: try Self.buildURL(spec: spec, query: queryValues))
         request.httpMethod = spec.method.uppercased()
 
