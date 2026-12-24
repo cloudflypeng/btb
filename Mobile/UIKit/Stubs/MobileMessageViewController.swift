@@ -1,6 +1,11 @@
 import UIKit
 
-/// 消息页（规格 07，UIKit 版）：页头 + 三格入口 + 系统通知与会话行合并流。
+/// 消息页（规格 07 / §11，UIKit 版）：系统导航栏（大标题「消息」+ 系统返回 + 右侧「⋯」）
+/// + 三格入口 + 系统通知与会话行合并流。
+///
+/// 2026-12-24（规格 §11.3）：消息页不再是 Tab 页，改为被 push 的普通页：
+/// - 顶栏改用系统导航栏（大标题 + 系统返回），不再自绘页头；
+/// - 底部不再给标签栏留位，只留安全区（消息页是唯一例外）。
 ///
 /// 与 `Mobile/MobileMessageView.swift` 同源同行为：
 /// - 页头（高 44，上距 9 / 下距 2）：居中标题（筛选时换成筛选名 + 左返回），登录后右侧竖点菜单（刷新 / 全部标为已读）；
@@ -54,7 +59,6 @@ final class MobileMessageViewController: UIViewController {
 
     // MARK: 视图
 
-    private var headerView: MessageTopHeaderView!
     private let moreButton = UIButton(type: .custom)
     private let offlineBanner = OfflineBannerView()
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -76,7 +80,8 @@ final class MobileMessageViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setNavigationBarHidden(true, animated: animated)
+        // 消息页是被 push 的普通页：用系统导航栏（大标题 + 系统返回）。
+        navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -87,20 +92,28 @@ final class MobileMessageViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateBottomInset()
+        updateOfflineInset()
         if let footer = tableView.tableFooterView, footer.frame.width != tableView.bounds.width {
             footer.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52)
             tableView.tableFooterView = footer
         }
     }
 
-    /// 底部给玻璃标签栏（含安全区）留位置：最后一条会话不能被标签栏压住。
+    /// 底部只留安全区：消息页不在标签栏层，不需要给标签栏留位置（规格 §11.3 / §11.6）。
     private func updateBottomInset() {
-        let tabHeight = tabBarController?.tabBar.bounds.height ?? 0
-        let safeBottom = view.safeAreaInsets.bottom
-        let bottom = max(tabHeight + safeBottom, AppleUI.Metric.contentBottomInset)
+        let bottom = max(view.safeAreaInsets.bottom, AppleUI.Metric.Grid.md)
         if abs(tableView.contentInset.bottom - bottom) > 0.5 {
             tableView.contentInset.bottom = bottom
             tableView.verticalScrollIndicatorInsets.bottom = bottom
+        }
+    }
+
+    /// 离线横幅浮在列表顶部：给列表补一段顶部 inset，避免第一条被横幅盖住。
+    private func updateOfflineInset() {
+        let top: CGFloat = offlineBanner.isHidden ? 0 : 24
+        if abs(tableView.contentInset.top - top) > 0.5 {
+            tableView.contentInset.top = top
+            tableView.verticalScrollIndicatorInsets.top = top
         }
     }
 
@@ -118,29 +131,19 @@ final class MobileMessageViewController: UIViewController {
             moreButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
-        let header = MessageTopHeaderView(
-            title: "消息",
-            font: AppleUI.Semantic.sectionTitle,
-            color: AppleUI.Role.textPrimary,
-            showsBack: false,
-            trailing: moreButton,
-            trailingInset: 1,
-            onBack: { [weak self] in self?.setFilter(nil) }
-        )
-        headerView = header
-        view.addSubview(header)
+        // 系统导航栏：大标题「消息」+ 右侧「⋯」（未登录时隐藏，见 updateMenu）。
+        navigationItem.title = "消息"
+        navigationItem.largeTitleDisplayMode = .always
+    }
 
-        view.addSubview(offlineBanner)
+    /// 筛选态：标题换成筛选名（左侧始终是系统返回，回「我的」）。
+    /// 清除筛选放在右侧「⋯」菜单里（不用自绘左侧按钮，免得把系统返回键顶掉）。
+    private func updateNavigationItems() {
+        navigationItem.title = filter?.title ?? "消息"
+    }
 
-        NSLayoutConstraint.activate([
-            offlineBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            offlineBanner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            offlineBanner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
-            header.topAnchor.constraint(equalTo: offlineBanner.bottomAnchor),
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+    @objc private func clearFilter() {
+        setFilter(nil)
     }
 
     private func buildTable() {
@@ -154,14 +157,17 @@ final class MobileMessageViewController: UIViewController {
         tableView.sectionFooterHeight = 0
         tableView.estimatedSectionHeaderHeight = 0
         tableView.estimatedSectionFooterHeight = 0
-        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: AppleUI.Metric.contentBottomInset, right: 0)
-        tableView.verticalScrollIndicatorInsets.bottom = AppleUI.Metric.contentBottomInset
+        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        tableView.verticalScrollIndicatorInsets = .zero
         tableView.showsVerticalScrollIndicator = false
         tableView.alwaysBounceVertical = true
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(MessageHostCell.self, forCellReuseIdentifier: "MessageHostCell")
         view.addSubview(tableView)
+
+        // 离线横幅浮在列表上方（系统导航栏之下）。
+        view.addSubview(offlineBanner)
 
         refreshControl.tintColor = AppleUI.Role.brand
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -171,10 +177,14 @@ final class MobileMessageViewController: UIViewController {
         footer.translatesAutoresizingMaskIntoConstraints = true
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            offlineBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            offlineBanner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            offlineBanner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
     }
 
@@ -219,8 +229,7 @@ final class MobileMessageViewController: UIViewController {
             lastPhase = phase
         }
 
-        headerView.setTitle(filter?.title ?? "消息")
-        headerView.setShowsBack(filter != nil)
+        updateNavigationItems()
         updateMenu()
 
         let renderKey = makeRenderKey(phase: phase)
@@ -255,16 +264,28 @@ final class MobileMessageViewController: UIViewController {
         moreButton.isHidden = !hasAccount
         guard hasAccount else {
             moreButton.menu = nil
+            navigationItem.rightBarButtonItem = nil
             return
+        }
+        if navigationItem.rightBarButtonItem == nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(customView: moreButton)
         }
         let state = model.biliMessages
 
+        var actions: [UIMenuElement] = []
+        if filter != nil {
+            // 筛选态：菜单里给一个「看全部消息」出口（左侧是系统返回，不能占用）。
+            let all = UIAction(title: "查看全部消息", image: UIImage(systemName: "tray.full")) { [weak self] _ in
+                self?.clearFilter()
+            }
+            actions.append(all)
+        }
         let refresh = UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.model.loadBiliMessages(force: true)
             }
         }
-        var actions: [UIMenuElement] = [refresh]
+        actions.append(refresh)
         if state.system?.isUnread == true, state.systemCursor > 0 {
             let markRead = UIAction(title: "全部标为已读", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
                 Task { @MainActor [weak self] in

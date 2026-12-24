@@ -27,13 +27,21 @@ final class MobileUIShell {
         login.modalPresentationStyle = .pageSheet
         presenter.present(login, animated: true)
     }
+
+    /// 打开消息页（消息不再是 Tab，按普通页 push；深链也走这里）。
+    func openMessages() {
+        root?.openMessages()
+    }
 }
 
-/// 根容器（UIKit）：系统原生标签栏（UITabBarController）+ 五个 Tab + 启动遮罩 + toast。
+/// 根容器（UIKit）：系统原生标签栏（UITabBarController）+ 四个 Tab + 启动遮罩 + toast。
 ///
 /// 2026-12-24：底部标签栏改用系统原生组件——根容器是 `UITabBarController`，
-/// 五个 tab 各自一个 `UINavigationController`；iOS 26+ 由系统给 Liquid Glass 悬浮标签栏，
+/// 四个 tab 各自一个 `UINavigationController`；iOS 26+ 由系统给 Liquid Glass 悬浮标签栏，
 /// 低版本回落系统传统标签栏。自绘的胶囊 TabBar 已删除。
+///
+/// 2026-12-24（规格 §11）：标签栏 5 → 4，「消息」不再是 Tab，入口移到「我的」页的行内；
+/// 消息页改为被 push 的普通页（深链仍直达：推送 / 分享回流都走 `openMessages()`）。
 final class MobileRootViewController: UITabBarController {
 
     private let shell = MobileUIShell.shared
@@ -44,6 +52,10 @@ final class MobileRootViewController: UITabBarController {
     private var toastView: UIView?
     private var toastLabel: UILabel?
     private var loginSheetPresented = false
+    /// 四个 Tab 各自的导航控制器（按 Tab 索引）。
+    private var tabNavigations: [MobileTab: UINavigationController] = [:]
+    /// 深链来得太早（根控制器还没上屏）时先记下，等上屏后再开消息页。
+    private var pendingMessagesOpen = false
 
     private var legacyTabBarHidden = false
 
@@ -96,6 +108,30 @@ final class MobileRootViewController: UITabBarController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         UserDefaults.standard.set("viewDidAppear \(view.window != nil) \(view.subviews.count)", forKey: "btb.debug.appear")
+        // 深链早于上屏：现在补开消息页。
+        if pendingMessagesOpen {
+            DispatchQueue.main.async { [weak self] in self?.openMessages() }
+        }
+    }
+
+    // MARK: - 消息页入口（消息不再是 Tab）
+
+    /// 打开消息页：按「我的」Tab 的导航栈 push 消息页，返回即回「我的」（规格 §11.4）。
+    /// 深链（推送通知 / 分享回流等）与「我的」页的入口行都走这里。
+    func openMessages() {
+        guard isViewLoaded, view.window != nil else {
+            pendingMessagesOpen = true
+            return
+        }
+        pendingMessagesOpen = false
+        guard let nav = tabNavigations[.profile] else { return }
+        // 消息页挂在「我的」栈上，所以先切到「我的」再 push。
+        select(.profile, animated: false)
+        if let existing = nav.viewControllers.first(where: { $0 is MobileMessageViewController }) {
+            nav.popToViewController(existing, animated: false)
+            return
+        }
+        nav.pushViewController(MobileMessageViewController(), animated: true)
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -117,12 +153,11 @@ final class MobileRootViewController: UITabBarController {
                 nav = makeTab(MobileDynamicViewController())
             case .discover:
                 nav = makeTab(MobileDiscoverViewController())
-            case .messages:
-                nav = makeTab(MobileMessageViewController())
             case .profile:
                 nav = makeTab(MobileProfileViewController())
             }
             controllers.append(nav)
+            tabNavigations[tab] = nav
             let item = UITabBarItem(
                 title: tab.title,
                 image: tab.symbol.flatMap { UIImage(systemName: $0) },
@@ -192,7 +227,6 @@ final class MobileRootViewController: UITabBarController {
         _ = model.videos.count
         _ = model.errorMessage
         _ = model.toastMessage
-        _ = model.messageUnread?.total
         _ = model.isLoginSheetPresented
         _ = model.hasAccount
         _ = model.activeAccount?.mid
@@ -217,13 +251,6 @@ final class MobileRootViewController: UITabBarController {
             showLaunchOverlay(failure: nil)
         case .failed(let message):
             showLaunchOverlay(failure: message)
-        }
-
-        // tab 角标
-        let badge = model.messageUnread?.total ?? 0
-        if let messageItem = tabBar.items?.first(where: { $0.title == MobileTab.messages.title }) {
-            let badgeText = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
-            if messageItem.badgeValue != badgeText { messageItem.badgeValue = badgeText }
         }
 
         // 底栏隐藏（推入页盖住底栏时）
@@ -400,7 +427,7 @@ final class MobileRootViewController: UITabBarController {
             case "home": select(.home)
             case "dynamic": select(.dynamic)
             case "discover": select(.discover)
-            case "messages": select(.messages)
+            case "messages": openMessages()
             case "profile": select(.profile)
             default: break
             }

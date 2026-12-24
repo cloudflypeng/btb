@@ -203,6 +203,146 @@ final class ProfileGridCellControl: ActionControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
+// MARK: - 我的：消息入口行（规格 §11.2）
+
+/// 未读数角标：品牌粉底 + 品牌底色文字（浅色白 / 深色近黑），13 Semibold，圆角 8。
+/// 未读数为 0 时整块隐藏（不显示空角标）。
+final class ProfileUnreadBadgeView: UIView {
+    private let label: UILabel
+
+    init(count: Int) {
+        label = UILabel(
+            text: Self.text(for: count),
+            font: AppleUI.font(size: 13, weight: .semibold),
+            color: AppleUI.Role.onBrand,
+            alignment: .center
+        )
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = AppleUI.Role.brand
+        layer.cornerRadius = 8
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        isUserInteractionEnabled = false
+
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 20),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        isHidden = count <= 0
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 角标文案：超过 99 显示 99+。
+    static func text(for count: Int) -> String {
+        if count <= 0 { return "" }
+        return count > 99 ? "99+" : String(count)
+    }
+
+    func setCount(_ count: Int) {
+        label.text = Self.text(for: count)
+        isHidden = count <= 0
+    }
+}
+
+/// 「我的」页的消息入口行：message.fill 22 品牌粉（彩色图标、不套次级面底）
+/// + 标题 17 Regular「消息」+ 右侧未读角标（0 时不显示）/ chevron.right 13 灰。
+/// 整行可点，图标本身也是按钮（命中区高 44）。
+final class ProfileMessageRowControl: ActionControl {
+    private let badge: ProfileUnreadBadgeView
+
+    init(unreadCount: Int, onTap: @escaping () -> Void) {
+        badge = ProfileUnreadBadgeView(count: unreadCount)
+        super.init(pressScale: nil, haptic: true, onTap: onTap)
+        backgroundColor = AppleUI.card
+        layer.cornerRadius = AppleUI.Radius.group
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+
+        let iconButton = UIButton(type: .custom)
+        iconButton.translatesAutoresizingMaskIntoConstraints = false
+        iconButton.setImage(
+            UIImage(systemName: "message.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)),
+            for: .normal
+        )
+        iconButton.tintColor = AppleUI.Role.brand
+        iconButton.isAccessibilityElement = false
+        iconButton.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+        addSubview(iconButton)
+
+        let label = UILabel(
+            text: "消息",
+            font: AppleUI.font(size: 17, weight: .regular),
+            color: AppleUI.label
+        )
+        label.isUserInteractionEnabled = false
+
+        let spacer = UIView()
+        spacer.isUserInteractionEnabled = false
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let chevron = UIImageView(image: UIImage(
+            systemName: "chevron.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        ))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.tintColor = AppleUI.label3
+        chevron.contentMode = .scaleAspectFit
+        chevron.isUserInteractionEnabled = false
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+
+        let stack = UIStackView(arrangedSubviews: [iconButton, label, spacer, badge, chevron])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 10
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 56),
+            iconButton.widthAnchor.constraint(equalToConstant: 24),
+            iconButton.heightAnchor.constraint(equalToConstant: 44),
+            chevron.widthAnchor.constraint(equalToConstant: 8),
+            chevron.heightAnchor.constraint(equalToConstant: 14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        isAccessibilityElement = true
+        accessibilityLabel = "消息"
+        accessibilityTraits = .button
+        applyUnreadAccessibility(unreadCount: unreadCount)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 更新未读数（0 时不显示角标）。
+    func setUnreadCount(_ count: Int) {
+        badge.setCount(count)
+        applyUnreadAccessibility(unreadCount: count)
+    }
+
+    private func applyUnreadAccessibility(unreadCount: Int) {
+        if unreadCount > 0 {
+            accessibilityValue = "\(unreadCount) 条未读消息"
+        } else {
+            accessibilityValue = nil
+        }
+    }
+}
+
 // MARK: - 我的：服务行（设置）
 
 /// 「我的服务」里的设置行：高 52、卡片底、圆角 10、齿轮粉 + 标题 15 + 右箭头。

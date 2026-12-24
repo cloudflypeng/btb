@@ -2,7 +2,7 @@ import UIKit
 
 /// 「我的」Tab 根页（UIKit 版，对应 `MobileProfileView`）：
 /// 资料行（未登录小电视头像 + 登录胶囊 / 已登录头像 + 昵称 + UID）
-/// → 三列数据（仅已登录）→ 四宫格 → 8pt 灰条 →「我的服务」设置 → 退出登录（仅已登录）。
+/// → 消息入口行（规格 §11.2）→ 三列数据（仅已登录）→ 四宫格 → 8pt 灰条 →「我的服务」设置 → 退出登录（仅已登录）。
 final class MobileProfileViewController: UIViewController {
 
     private let shell = MobileUIShell.shared
@@ -12,6 +12,8 @@ final class MobileProfileViewController: UIViewController {
     private let refreshControl = UIRefreshControl()
     private let contentStack = UIStackView()
     private var signature = "\u{0}"
+    /// 消息入口行（单独持有，用于只更新未读角标而不重建整页）。
+    private var messageRow: ProfileMessageRowControl?
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -87,6 +89,7 @@ final class MobileProfileViewController: UIViewController {
             _ = self.model.activeAccount
             _ = self.model.uploads.count
             _ = self.model.isProfileLoading
+            _ = self.model.messageUnread?.total
         }, onChange: { [weak self] in
             self?.armModel()
             self?.applyModel()
@@ -97,6 +100,9 @@ final class MobileProfileViewController: UIViewController {
         let signedIn = model.hasAccount
         let profile = model.profile
         let account = model.activeAccount
+        // 未读数只影响消息行的角标：先单独更新（不重建整页）。
+        let unread = model.messageUnread?.total ?? 0
+        messageRow?.setUnreadCount(unread)
         let sig = [
             signedIn ? "1" : "0",
             profile.map { "\($0.mid)|\($0.name)|\($0.avatarURL?.absoluteString ?? "")|\($0.following)|\($0.follower)" } ?? "-",
@@ -108,7 +114,9 @@ final class MobileProfileViewController: UIViewController {
         signature = sig
 
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        messageRow = nil
         contentStack.addArrangedSubview(makeProfileRow(signedIn: signedIn, profile: profile, account: account))
+        contentStack.addArrangedSubview(makeMessageRow(unread: unread))
         if signedIn {
             contentStack.addArrangedSubview(makeStatsArea())
         }
@@ -228,6 +236,28 @@ final class MobileProfileViewController: UIViewController {
         }
 
         return row
+    }
+
+    // MARK: - 消息入口行（规格 §11.2）
+
+    /// 「我的」页里第一个分组的头一行：消息入口（未读角标 + 右箭头）。
+    /// 点击 push 消息页（与深链走同一个入口）。
+    private func makeMessageRow(unread: Int) -> UIView {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        let row = ProfileMessageRowControl(unreadCount: unread) { [weak self] in
+            guard let self else { return }
+            self.push(MobileMessageViewController())
+        }
+        messageRow = row
+        wrap.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: AppleUI.Metric.Grid.sm),
+            row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -AppleUI.Metric.Grid.sm),
+            row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+        ])
+        return wrap
     }
 
     // MARK: - 三列数据

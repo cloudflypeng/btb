@@ -3,12 +3,11 @@ import UIKit
 
 // MARK: - 基础类型与播放画布
 
-/// 底部五个 Tab。
+/// 底部四个 Tab（2026-12-24：消息不再是 Tab，入口移到「我的」页的行内）。
 enum MobileTab: Hashable, CaseIterable, Identifiable {
     case home
     case dynamic
     case discover
-    case messages
     case profile
 
     var id: Self { self }
@@ -18,7 +17,6 @@ enum MobileTab: Hashable, CaseIterable, Identifiable {
         case .home: return "首页"
         case .dynamic: return "动态"
         case .discover: return "发现"
-        case .messages: return "消息"
         case .profile: return "我的"
         }
     }
@@ -29,7 +27,6 @@ enum MobileTab: Hashable, CaseIterable, Identifiable {
         case .home: return "house"
         case .dynamic: return "paperplane"
         case .discover: return "square.grid.2x2"
-        case .messages: return "ellipsis.bubble"
         case .profile: return "person"
         }
     }
@@ -40,7 +37,6 @@ enum MobileTab: Hashable, CaseIterable, Identifiable {
         case .home: return "house.fill"
         case .dynamic: return "paperplane.fill"
         case .discover: return "square.grid.2x2.fill"
-        case .messages: return "ellipsis.bubble.fill"
         case .profile: return "person.fill"
         }
     }
