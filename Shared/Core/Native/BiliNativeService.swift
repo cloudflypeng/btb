@@ -56,6 +56,7 @@ actor BiliNativeService {
              "user.follow", "user.follow_search",
              "reply.add", "reply.like", "reply.hate", "reply.report", "reply.delete", "reply.top",
              "fav.add", "fav.remove", "video.triple",
+             "video.like", "video.coin", "video.dislike",
              "user.later.add", "user.later.del", "user.later.clear",
              "history.delete", "history.clear", "history.pause", "history.status",
              "msg.update_cursor", "player.videoshot", "video.subtitle_vtt",
@@ -525,6 +526,12 @@ actor BiliNativeService {
             return try await favBatch(p, adding: false)
         case "video.triple":
             return try await tripleVideo(p)
+        case "video.like":
+            return try await likeVideo(p)
+        case "video.coin":
+            return try await coinVideo(p)
+        case "video.dislike":
+            return try await dislikeVideo(p)
         case "user.later.add":
             return try await addToLater(p)
         case "user.later.del":

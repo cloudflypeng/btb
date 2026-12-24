@@ -151,6 +151,42 @@ extension BiliNativeService {
         ])
     }
 
+    /// 喜欢 / 取消喜欢（`video.like` → `likeVideo`，app 签名）。
+    func likeVideo(_ p: BiliParams) async throws -> JSONValue {
+        guard let aid = try await requireAid(p) else {
+            throw BiliNativeError.transport("bvid or aid is required")
+        }
+        let like = p.bool("like", default: true) ? "1" : "0"
+        return try await endpoint("likeVideo", p, method: "POST", form: [
+            "aid": [String(aid)],
+            "like": [like],
+        ])
+    }
+
+    /// 投币（`video.coin` → `coinVideo`，app 签名）。
+    func coinVideo(_ p: BiliParams) async throws -> JSONValue {
+        guard let aid = try await requireAid(p) else {
+            throw BiliNativeError.transport("bvid or aid is required")
+        }
+        return try await endpoint("coinVideo", p, method: "POST", form: [
+            "aid": [String(aid)],
+            "multiply": [String(p.int("multiply", default: 1))],
+            "select_like": [String(p.int("select_like", default: 0))],
+        ])
+    }
+
+    /// 不感兴趣 / 撤销（`video.dislike` → `dislikeVideo`，app 签名）。
+    func dislikeVideo(_ p: BiliParams) async throws -> JSONValue {
+        guard let aid = try await requireAid(p) else {
+            throw BiliNativeError.transport("bvid or aid is required")
+        }
+        let dislike = p.bool("dislike", default: true) ? "1" : "0"
+        return try await endpoint("dislikeVideo", p, method: "POST", form: [
+            "aid": [String(aid)],
+            "dislike": [dislike],
+        ])
+    }
+
     /// Adds a video to the watch-later list.
     func addToLater(_ p: BiliParams) async throws -> JSONValue {
         var form: [String: [String]] = [:]
