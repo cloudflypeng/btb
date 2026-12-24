@@ -411,8 +411,8 @@ enum ShelfLayout {
 final class HeroSlideView: UIView {
     /// 封面高度相对宽度的比例。
     static let artworkRatio: CGFloat = 9.0 / 16.0
-    /// 画面下方的文字块：上间距 12 + 标题（最多 2 行，22 粗）+ 4 + 上下文 + 12。
-    private static let textBlockHeight: CGFloat = 12 + 52 + 4 + 18 + 12
+    /// 画面下方的文字块（规格 §15）：过渡带下沿到标题 10 + 标题两行 54 + 4 + 上下文 18 + 到底 12。
+    private static let textBlockHeight: CGFloat = 10 + 54 + 4 + 18 + 12
 
     /// Hero 单页总高（分页点另占一个 section）。
     static func totalHeight(forWidth width: CGFloat) -> CGFloat {
@@ -445,10 +445,11 @@ final class HeroSlideView: UIView {
         blurFade.translatesAutoresizingMaskIntoConstraints = false
         blurFade.isUserInteractionEnabled = false
         blurFade.clipsToBounds = true
+        // §15：locations [0, 0.55, 1]，alpha [0, 0.35, 1] —— 前 55% 基本不糊。
         blurMask.colors = [
-            UIColor.clear.cgColor,
-            UIColor.black.withAlphaComponent(0.55).cgColor,
-            UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0).cgColor,
+            UIColor.black.withAlphaComponent(0.35).cgColor,
+            UIColor.black.withAlphaComponent(1).cgColor,
         ]
         blurMask.locations = [0, 0.55, 1]
         blurMask.startPoint = CGPoint(x: 0.5, y: 0)
@@ -456,12 +457,15 @@ final class HeroSlideView: UIView {
         blurFade.layer.mask = blurMask
         artwork.addSubview(blurFade)
 
+        // §15：页面底色渐隐 locations [0.35, 1]，最后 8pt 是纯页面底色。
+        let bgCap: CGFloat = UITraitCollection.current.userInterfaceStyle == .dark ? 0.9 : 0.85
         edgeFade.colors = [
             AppleUI.bg.withAlphaComponent(0).cgColor,
-            AppleUI.bg.withAlphaComponent(0.85).cgColor,
+            AppleUI.bg.withAlphaComponent(bgCap).cgColor,
+            AppleUI.bg.cgColor,
             AppleUI.bg.cgColor,
         ]
-        edgeFade.locations = [0, 0.6, 1]
+        edgeFade.locations = [0, 0.35, 0.875, 1]
         edgeFade.startPoint = CGPoint(x: 0.5, y: 0)
         edgeFade.endPoint = CGPoint(x: 0.5, y: 1)
         artwork.layer.addSublayer(edgeFade)
@@ -497,8 +501,8 @@ final class HeroSlideView: UIView {
 
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
             title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
-            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 12),
-            title.heightAnchor.constraint(lessThanOrEqualToConstant: 52),
+            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 10),
+            title.heightAnchor.constraint(lessThanOrEqualToConstant: 54),
 
             context.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             context.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
@@ -509,7 +513,7 @@ final class HeroSlideView: UIView {
             blurFade.leadingAnchor.constraint(equalTo: artwork.leadingAnchor),
             blurFade.trailingAnchor.constraint(equalTo: artwork.trailingAnchor),
             blurFade.bottomAnchor.constraint(equalTo: artwork.bottomAnchor),
-            blurFade.heightAnchor.constraint(equalToConstant: 72),
+            blurFade.heightAnchor.constraint(equalToConstant: 64),
         ])
 
         isAccessibilityElement = false
@@ -522,7 +526,7 @@ final class HeroSlideView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         blurMask.frame = blurFade.bounds
-        let band: CGFloat = 48
+        let band: CGFloat = 64
         edgeFade.frame = CGRect(
             x: 0,
             y: artwork.bounds.height - band,
