@@ -347,10 +347,8 @@ final class ProfileMessageRowControl: ActionControl {
 final class ProfileSettingRowControl: ActionControl {
     init(onTap: @escaping () -> Void) {
         super.init(pressScale: nil, haptic: false, onTap: onTap)
-        backgroundColor = AppleUI.card
-        layer.cornerRadius = AppleUI.Radius.group
-        layer.cornerCurve = .continuous
-        clipsToBounds = true
+        // 「我的服务」分组靠标题和留白，不给这一行单独底色块，铺页面底色。
+        backgroundColor = .clear
 
         let gear = ProfileIconView(kind: .hexGear)
         gear.tintColor = AppleUI.Role.brand
