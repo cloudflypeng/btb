@@ -265,7 +265,7 @@ enum BiliUI {
     static let canvas = UIColor.dynamic(light: 0xFFFFFF, dark: 0x17181A)
     static let canvasAlt = UIColor.dynamic(light: 0xF4F5F6, dark: 0x101113)
     static let entryFill = UIColor.dynamic(light: 0xF7F8F9, dark: 0x232528)
-    static let skeletonFill = UIColor.dynamic(light: 0xF1F2F3, dark: 0x232528)
+    static let skeletonFill = UIColor.dynamic(light: 0xD1D1D6, dark: 0x3A3A3C)
 }
 
 // MARK: - 旧 AppTheme（动态）

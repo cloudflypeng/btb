@@ -146,7 +146,7 @@ final class PlayerCommentsHeaderView: UIView {
     /// 「全部 N ›」：进入完整评论列表。
     var onOpenAll: (() -> Void)?
 
-    init(total: Int, sort: Int, onSort: @escaping (Int) -> Void) {
+    init(total: Int?, sort: Int, onSort: @escaping (Int) -> Void) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -210,9 +210,15 @@ final class PlayerCommentsHeaderView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(total: Int, sort: Int, onSort: @escaping (Int) -> Void) {
-        allLabel.text = "全部 \(MobileFormat.count(total))"
-        allButton.accessibilityLabel = "全部 \(MobileFormat.count(total)) 条评论"
+    func update(total: Int?, sort: Int, onSort: @escaping (Int) -> Void) {
+        if let total {
+            allLabel.text = "全部 \(MobileFormat.count(total))"
+            allButton.accessibilityLabel = "全部 \(MobileFormat.count(total)) 条评论"
+        } else {
+            // 加载中 / 失败：标题行写「全部 ›」不带数字。
+            allLabel.text = "全部"
+            allButton.accessibilityLabel = "查看全部评论"
+        }
         sortButton.menu = UIMenu(children: [
             UIAction(title: PlayerCopy.commentSortHot, state: sort == 0 ? .on : .off) { _ in onSort(0) },
             UIAction(title: PlayerCopy.commentSortLatest, state: sort == 1 ? .on : .off) { _ in onSort(1) },
@@ -222,7 +228,7 @@ final class PlayerCommentsHeaderView: UIView {
 
 // MARK: - 评论骨架
 
-/// 评论区骨架：3 行（头像圆 + 三条灰块）。
+/// 评论区骨架：3 行（头像 36 圆 + 两条灰块）。
 final class PlayerCommentSkeletonView: UIView {
     init() {
         super.init(frame: .zero)
@@ -230,7 +236,7 @@ final class PlayerCommentSkeletonView: UIView {
 
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = 12
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         for _ in 0..<3 {
@@ -252,15 +258,16 @@ final class PlayerCommentSkeletonView: UIView {
         let row = UIStackView()
         row.axis = .horizontal
         row.alignment = .top
-        row.spacing = 10
+        row.spacing = 12
 
         let circle = UIView()
         circle.translatesAutoresizingMaskIntoConstraints = false
         circle.backgroundColor = BiliUI.skeletonFill
-        circle.layer.cornerRadius = 16
+        circle.layer.cornerRadius = 18
+        circle.layer.cornerCurve = .continuous
         NSLayoutConstraint.activate([
-            circle.widthAnchor.constraint(equalToConstant: 32),
-            circle.heightAnchor.constraint(equalToConstant: 32),
+            circle.widthAnchor.constraint(equalToConstant: 36),
+            circle.heightAnchor.constraint(equalToConstant: 36),
         ])
         row.addArrangedSubview(circle)
 
@@ -269,8 +276,7 @@ final class PlayerCommentSkeletonView: UIView {
         bars.alignment = .leading
         bars.spacing = 8
         bars.addArrangedSubview(PlayerSkeletonBar(width: 96, height: 12))
-        bars.addArrangedSubview(PlayerSkeletonBar(width: 200, height: 14))
-        bars.addArrangedSubview(PlayerSkeletonBar(width: 160, height: 14))
+        bars.addArrangedSubview(PlayerSkeletonBar(width: 220, height: 14))
         row.addArrangedSubview(bars)
         return row
     }
@@ -278,26 +284,26 @@ final class PlayerCommentSkeletonView: UIView {
 
 // MARK: - 评论空态
 
-/// 评论空态：`bubble.left.and.bubble.right` 32 + 标题 + 品牌粉动作。
+/// 评论空态：`bubble.left.and.bubble.right` 40 + 标题（可选动作）。
 final class PlayerCommentEmptyView: UIView {
     init(
         title: String = PlayerCopy.commentsEmptyTitle,
-        actionTitle: String = PlayerCopy.commentsEmptyAction,
-        onAction: @escaping () -> Void
+        actionTitle: String? = nil,
+        onAction: (() -> Void)? = nil
     ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
         let icon = UIImageView(image: UIImage(
             systemName: "bubble.left.and.bubble.right",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
         ))
         icon.tintColor = AppleUI.label3
         icon.contentMode = .scaleAspectFit
         icon.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 32),
-            icon.heightAnchor.constraint(equalToConstant: 32),
+            icon.widthAnchor.constraint(equalToConstant: 40),
+            icon.heightAnchor.constraint(equalToConstant: 40),
         ])
 
         let titleLabel = UILabel(
@@ -307,17 +313,21 @@ final class PlayerCommentEmptyView: UIView {
             alignment: .center
         )
 
-        let action = PlayerCommentButton(
-            text: actionTitle,
-            font: AppleUI.font(size: 13, weight: .regular),
-            color: AppleUI.Role.brand,
-            minWidth: 0,
-            minHeight: AppleUI.Metric.hitArea
-        )
-        action.onTap = onAction
-        action.accessibilityLabel = actionTitle
+        var views: [UIView] = [icon, titleLabel]
+        if let actionTitle, let onAction {
+            let action = PlayerCommentButton(
+                text: actionTitle,
+                font: AppleUI.font(size: 13, weight: .regular),
+                color: AppleUI.Role.brand,
+                minWidth: 0,
+                minHeight: AppleUI.Metric.hitArea
+            )
+            action.onTap = onAction
+            action.accessibilityLabel = actionTitle
+            views.append(action)
+        }
 
-        let stack = UIStackView(arrangedSubviews: [icon, titleLabel, action])
+        let stack = UIStackView(arrangedSubviews: views)
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12

@@ -556,6 +556,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             _ = self.model.detailError
             _ = self.model.comments.count
             _ = self.model.commentTotal
+            _ = self.model.commentPage
             _ = self.model.commentsError
             _ = self.model.isLoadingComments
             _ = self.model.commentSort
@@ -744,7 +745,9 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         let available = max(view.bounds.width - 24, 1)
         let ratio = max(videoAspect, 0.1)
         let desiredHeight = available / ratio
-        let maxHeight: CGFloat = 520
+        // §18.1：Hmax = min(520, 屏高 − 580)，下限 213，给下方滚动区留出空间。
+        let screenHeight = view.window?.bounds.height ?? view.bounds.height
+        let maxHeight = max(213, min(520, screenHeight - 580))
         let width: CGFloat
         let height: CGFloat
         if desiredHeight <= maxHeight {
@@ -921,6 +924,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         commentWait.update(pending: pending, failed: failed)
     }
 
+    /// 评论请求是否已成功返回（空态只在成功后 0 条时出现）。
+    private var commentsResolved: Bool {
+        guard let detail else { return false }
+        if detail.aid == nil { return true }
+        return model.commentPage >= 1
+    }
+
     private func phaseKey(_ phase: MobileWaitPhase) -> String {
         switch phase {
         case .idle: return "idle"
@@ -946,6 +956,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             model.commentsError ?? "-",
             model.isLoadingComments ? "1" : "0",
             phaseKey(commentWait.phase),
+            commentsResolved ? "1" : "0",
         ].joined(separator: "|")
         guard signature != commentsSignature else { return }
         let offset = scrollView.contentOffset
@@ -960,41 +971,31 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             $0.removeFromSuperview()
         }
 
-        let header = PlayerCommentsHeaderView(total: model.commentTotal, sort: model.commentSort) { [weak self] sort in
+        let resolved = commentsResolved
+        let isLoading = model.isLoadingComments
+        let failed = model.commentsError != nil
+        // 加载中 / 失败不显示「全部 0」；标题行写「全部 ›」不带数字。
+        let pendingOrFailed = isLoading || failed || commentWait.phase != .idle
+        let showsTotal = resolved && (!model.comments.isEmpty || !pendingOrFailed)
+        let header = PlayerCommentsHeaderView(
+            total: showsTotal ? model.commentTotal : nil,
+            sort: model.commentSort
+        ) { [weak self] sort in
             guard let self else { return }
             Task { await self.model.setCommentSort(sort) }
         }
         header.onOpenAll = { [weak self] in self?.openAllComments() }
         commentsContainer.addArrangedSubview(padded(header, leading: 16, trailing: 16))
 
-        switch commentWait.phase {
-        case .failed:
-            if model.comments.isEmpty {
-                let box = UIView()
-                box.heightAnchor.constraint(equalToConstant: 96).isActive = true
-                box.addFilling(FailureStateView(onRetry: { [weak self] in self?.retryComments() }))
-                commentsContainer.addArrangedSubview(padded(box, top: 0, bottom: 0))
-            } else {
-                commentsContainer.addArrangedSubview(padded(makeCommentsList(), top: 0, bottom: 0))
-                commentsContainer.addArrangedSubview(makeCommentsFooter())
-            }
-        case .skeleton:
+        if !model.comments.isEmpty {
+            commentsContainer.addArrangedSubview(padded(makeCommentsList(), top: 0, bottom: 0))
+            commentsContainer.addArrangedSubview(makeCommentsFooter())
+        } else if resolved && !pendingOrFailed {
+            let empty = PlayerCommentEmptyView(title: "还没有评论，来说两句")
+            commentsContainer.addArrangedSubview(padded(empty, top: 0, bottom: 0))
+        } else {
+            // 加载中 / 失败：3 条评论骨架，不显示空态。
             commentsContainer.addArrangedSubview(padded(PlayerCommentSkeletonView(), top: 0, bottom: 0))
-        case .waiting:
-            let box = UIView()
-            box.heightAnchor.constraint(equalToConstant: 40).isActive = true
-            commentsContainer.addArrangedSubview(box)
-        case .idle:
-            if model.comments.isEmpty {
-                let empty = PlayerCommentEmptyView(
-                    title: "还没有评论，来说两句",
-                    onAction: { [weak self] in self?.commentEmptyAction() }
-                )
-                commentsContainer.addArrangedSubview(padded(empty, top: 0, bottom: 0))
-            } else {
-                commentsContainer.addArrangedSubview(padded(makeCommentsList(), top: 0, bottom: 0))
-                commentsContainer.addArrangedSubview(makeCommentsFooter())
-            }
         }
     }
 
@@ -1083,12 +1084,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
 
     private func restoreContentOffset(_ offset: CGPoint) {
         pendingContentOffset = offset
-    }
-
-    /// 「重试」：立刻回到骨架态（请求状态机自己管超时），再发一次。
-    private func retryComments() {
-        commentWait.retry()
-        Task { await model.reloadComments() }
     }
 
     /// 滚到接近底部时加载下一页。

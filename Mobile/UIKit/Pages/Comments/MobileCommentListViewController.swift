@@ -72,10 +72,13 @@ final class MobileCommentListViewController: UIViewController {
     // MARK: 构建
 
     private func buildLayout() {
-        emptyView = PlayerCommentEmptyView(onAction: { [weak self] in
-            guard let self else { return }
-            self.focusInput()
-        })
+        emptyView = PlayerCommentEmptyView(
+            actionTitle: PlayerCopy.commentsEmptyAction,
+            onAction: { [weak self] in
+                guard let self else { return }
+                self.focusInput()
+            }
+        )
 
         segmentView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(segmentView)
