@@ -289,11 +289,14 @@ final class MobileHomeViewController: UIViewController {
     /// compositional layout 为 hero 正交 section 创建的横向滚动视图。
     private var heroOrthogonalScrollView: UIScrollView? {
         let heroHeight = HeroSlideView.totalHeight(forWidth: collectionView.bounds.width, titleHeight: heroTitleHeight)
-        return collectionView.subviews.compactMap { $0 as? UIScrollView }.first { scroll in
+        let candidates = collectionView.subviews.compactMap { $0 as? UIScrollView }.filter { scroll in
             scroll !== collectionView
                 && abs(scroll.bounds.width - collectionView.bounds.width) < 2
                 && abs(scroll.bounds.height - heroHeight) < 2
         }
+        // 重排布局后可能残留旧的横向滚动视图；取内容最宽的那个才是真正在分页的视图，
+        // 否则 KVO 会挂在旧视图上，分页点不跟着换页更新。
+        return candidates.max { $0.contentSize.width < $1.contentSize.width }
     }
 
     private func bindHeroPagination() {
