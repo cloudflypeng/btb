@@ -69,6 +69,8 @@ final class MobileHomeViewController: UIViewController {
     private var heroSignature = "\u{0}"
     /// 上一轮渲染时 hero 的条数，用来判断能不能只重载分区。
     private var heroItemCount = 0
+    /// 当前 hero 标题占一行还是两行（规格 §15 的高度预算）。
+    private var heroTitleHeight: CGFloat = 27
     /// 各货架上一轮的条数。
     private var shelfCounts: [Int] = []
     private var shelfSignatures: [String] = []
@@ -229,7 +231,7 @@ final class MobileHomeViewController: UIViewController {
 
     /// 首页布局：hero（`.groupPaging`）+ 分页点 + 每分区标题与 `.continuous` 货架。
     private func makeLayout() -> UICollectionViewCompositionalLayout {
-        let heroHeight = HeroSlideView.totalHeight(forWidth: view.bounds.width)
+        let heroHeight = HeroSlideView.totalHeight(forWidth: view.bounds.width, titleHeight: heroTitleHeight)
         return UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
             guard let self, let part = self.sectionParts[safe: sectionIndex] else { return nil }
             switch part {
@@ -249,7 +251,7 @@ final class MobileHomeViewController: UIViewController {
                     subitems: [item]
                 )
                 let section = NSCollectionLayoutSection(group: group)
-                section.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0)
+                section.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 14, trailing: 0)
                 return section
 
             case .header:
@@ -266,7 +268,7 @@ final class MobileHomeViewController: UIViewController {
                 )
                 let section = NSCollectionLayoutSection(group: group)
                 section.contentInsets = NSDirectionalEdgeInsets(
-                    top: AppleUI.Metric.sectionGapV,
+                    top: sectionIndex == 2 ? 0 : AppleUI.Metric.sectionGapV,
                     leading: 0,
                     bottom: AppleUI.Metric.sectionTitleGap,
                     trailing: 0
@@ -286,7 +288,7 @@ final class MobileHomeViewController: UIViewController {
 
     /// compositional layout 为 hero 正交 section 创建的横向滚动视图。
     private var heroOrthogonalScrollView: UIScrollView? {
-        let heroHeight = HeroSlideView.totalHeight(forWidth: collectionView.bounds.width)
+        let heroHeight = HeroSlideView.totalHeight(forWidth: collectionView.bounds.width, titleHeight: heroTitleHeight)
         return collectionView.subviews.compactMap { $0 as? UIScrollView }.first { scroll in
             scroll !== collectionView
                 && abs(scroll.bounds.width - collectionView.bounds.width) < 2
@@ -481,6 +483,11 @@ final class MobileHomeViewController: UIViewController {
         guard signature != heroSignature else { return }
         heroSignature = signature
         heroPage = 0
+        let measured = entries.map { HeroSlideView.titleHeight(for: $0.video.title, width: view.bounds.width) }.max() ?? 27
+        if measured != heroTitleHeight {
+            heroTitleHeight = measured
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         // 条数变了就整表重载：只 reloadSections 会让集合视图按旧快照里的
         // 条数校验，直接抛 "Invalid Number Of Items In Section"。
         if heroItemCount != entries.count {

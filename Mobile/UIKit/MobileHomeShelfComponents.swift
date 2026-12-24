@@ -411,12 +411,24 @@ enum ShelfLayout {
 final class HeroSlideView: UIView {
     /// 封面高度相对宽度的比例。
     static let artworkRatio: CGFloat = 9.0 / 16.0
-    /// 画面下方的文字块（规格 §15）：过渡带下沿到标题 10 + 标题两行 54 + 4 + 上下文 18 + 到底 12。
-    private static let textBlockHeight: CGFloat = 10 + 54 + 4 + 18 + 12
+    /// 标题行高（22 粗，规格 §15）。
+    static let titleLineHeight: CGFloat = 27
 
-    /// Hero 单页总高（分页点另占一个 section）。
-    static func totalHeight(forWidth width: CGFloat) -> CGFloat {
-        width * artworkRatio + textBlockHeight
+    /// 标题两行放不下就按一行算，用来定文字块高度。
+    static func titleHeight(for title: String, width: CGFloat) -> CGFloat {
+        let available = max(1, width - AppleUI.Metric.pageMargin * 2)
+        let bounds = (title as NSString).boundingRect(
+            with: CGSize(width: available, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: AppleUI.semanticFont(.title2, weight: .bold)],
+            context: nil
+        )
+        return ceil(bounds.height) > titleLineHeight + 1 ? titleLineHeight * 2 : titleLineHeight
+    }
+
+    /// Hero 单页总高：画面 + 10 + 标题 + 4 + 上下文 18（规格 §15）。
+    static func totalHeight(forWidth width: CGFloat, titleHeight: CGFloat) -> CGFloat {
+        width * artworkRatio + 10 + titleHeight + 4 + 18
     }
 
     private let artwork = UIView()
@@ -479,6 +491,8 @@ final class HeroSlideView: UIView {
         )
         title.lineBreakMode = .byTruncatingTail
         title.isUserInteractionEnabled = false
+        title.setContentHuggingPriority(.required, for: .vertical)
+        title.setContentCompressionResistancePriority(.required, for: .vertical)
         addSubview(title)
 
         // 上下文：UP 名 · 多久前
@@ -502,13 +516,12 @@ final class HeroSlideView: UIView {
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
             title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
             title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 10),
-            title.heightAnchor.constraint(lessThanOrEqualToConstant: 54),
 
             context.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             context.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
             context.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
 
-            context.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            context.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             blurFade.leadingAnchor.constraint(equalTo: artwork.leadingAnchor),
             blurFade.trailingAnchor.constraint(equalTo: artwork.trailingAnchor),
