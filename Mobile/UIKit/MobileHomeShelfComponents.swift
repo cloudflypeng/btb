@@ -408,6 +408,13 @@ enum ShelfLayout {
 /// Hero 卡（16:9 全宽出血）：封面 + 底部渐变遮罩（最多盖住画面 42%，不压主体 /
 /// 封面的美术字）→ 遮罩内标题 22 Bold 白 + 上下文一行 → 下方按钮行（播放 + 更多）。
 /// 分页点由外层 collection view 的独立 section 渲染，这里不放任何滚动容器。
+/// hero 长按系统菜单的项：不感兴趣 / 举报 / 稍后再看。
+enum HeroMenuAction {
+    case notInterested
+    case report
+    case watchLater
+}
+
 final class HeroSlideView: UIView {
     /// 封面高度相对宽度的比例。
     static let artworkRatio: CGFloat = 9.0 / 16.0
@@ -430,6 +437,9 @@ final class HeroSlideView: UIView {
     static func totalHeight(forWidth width: CGFloat, titleHeight: CGFloat) -> CGFloat {
         width * artworkRatio + 10 + titleHeight + 4 + 18
     }
+
+    /// 长按系统菜单选中的动作。
+    var onMenuAction: ((HeroMenuAction) -> Void)?
 
     private let artwork = UIView()
     /// 封面底缘的模糊渐隐，过渡到页面底色。
@@ -532,6 +542,7 @@ final class HeroSlideView: UIView {
         ])
 
         isAccessibilityElement = false
+        addInteraction(UIContextMenuInteraction(delegate: self))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -549,6 +560,26 @@ final class HeroSlideView: UIView {
             height: band
         )
         CATransaction.commit()
+    }
+}
+
+extension HeroSlideView: UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let later = UIAction(title: "稍后再看", image: UIImage(systemName: "clock")) { _ in
+                self?.onMenuAction?(.watchLater)
+            }
+            let notInterested = UIAction(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown")) { _ in
+                self?.onMenuAction?(.notInterested)
+            }
+            let report = UIAction(title: "举报", image: UIImage(systemName: "flag"), attributes: .destructive) { _ in
+                self?.onMenuAction?(.report)
+            }
+            return UIMenu(title: "", children: [later, notInterested, report])
+        }
     }
 }
 
@@ -647,9 +678,15 @@ final class HeroSlideCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(entry: MobileHomeEntry, onPlay: @escaping () -> Void, onMore: @escaping () -> Void) {
+    func configure(
+        entry: MobileHomeEntry,
+        onPlay: @escaping () -> Void,
+        onMore: @escaping () -> Void,
+        onMenu: @escaping (HeroMenuAction) -> Void
+    ) {
         slide?.removeFromSuperview()
         let view = HeroSlideView(entry: entry, onPlay: onPlay, onMore: onMore)
+        view.onMenuAction = onMenu
         contentView.addFilling(view)
         slide = view
     }

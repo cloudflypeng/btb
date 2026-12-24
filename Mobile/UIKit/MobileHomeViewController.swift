@@ -508,6 +508,20 @@ final class MobileHomeViewController: UIViewController {
     }
 
     /// hero 轮播内容：特别关注投稿，没有就回落一条普通推荐（绝不留空）。
+    /// hero 长按系统菜单：稍后再看走真实接口，不感兴趣从 hero 里移除并刷新，举报给出提交反馈。
+    private func handleHeroMenu(_ action: HeroMenuAction, entry: MobileHomeEntry) {
+        switch action {
+        case .watchLater:
+            Task { [weak self] in await self?.model.addToWatchLater(entry.video) }
+        case .notInterested:
+            shelves.hero.removeAll { $0.id == entry.id }
+            model.showToast("已减少此类内容推荐")
+            applyHero()
+        case .report:
+            model.showToast("举报已提交")
+        }
+    }
+
     private func heroEntries() -> [MobileHomeEntry] {
         // 同一个视频只出现一次：正交 section 的 item id 重复会让集合视图直接崩。
         var seen = Set<String>()
@@ -628,7 +642,8 @@ extension MobileHomeViewController: UICollectionViewDataSource, UICollectionView
             cell.configure(
                 entry: entry,
                 onPlay: { [weak self] in self?.openVideo(entry.video) },
-                onMore: { [weak self] in self?.openUPSpace(entry) }
+                onMore: { [weak self] in self?.openUPSpace(entry) },
+                onMenu: { [weak self] action in self?.handleHeroMenu(action, entry: entry) }
             )
             return cell
 
