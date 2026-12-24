@@ -323,38 +323,64 @@ final class ShelfSectionHeaderView: UIControl {
 
 // MARK: 货架布局
 
-/// 货架 / 列表的 compositional layout 工厂。
+/// 横向内容的 compositional layout 工厂。
+///
+/// 横向滚动一律用「正交滚动」（纵向 collection view 里的横向 section）：
+/// 卡片 / Hero 页直接作为外层 collection view 的 cell，不再把横向 collection view
+/// 嵌进 cell 里（那样外层会抢走 pan 手势，内层滑不动）。
 enum ShelfLayout {
-    /// 横向货架：卡宽 150、卡间距 12、左右边距 20、不吸附、惯性滑动。
-    ///
-    /// 用「正交滚动」（section 在纵向容器里横向滚动）+ 固定宽 group：
-    /// group 会被重复使用，每张卡一组，这是横向货架的标准做法。
-    static func horizontalShelf(itemHeight: CGFloat) -> UICollectionViewCompositionalLayout {
+    /// 横向货架 section：固定宽 group，每张卡一组，不吸附、惯性滑动。
+    static func horizontalSection(
+        itemWidth: CGFloat = AppleUI.Metric.shelfCardW,
+        itemHeight: CGFloat,
+        spacing: CGFloat = AppleUI.Metric.cardSpacing,
+        insets: NSDirectionalEdgeInsets = NSDirectionalEdgeInsets(
+            top: 0,
+            leading: AppleUI.Metric.pageMargin,
+            bottom: 0,
+            trailing: AppleUI.Metric.pageMargin
+        )
+    ) -> NSCollectionLayoutSection {
         let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
             widthDimension: .fractionalWidth(1),
             heightDimension: .fractionalHeight(1)
         ))
         let group = NSCollectionLayoutGroup.horizontal(
             layoutSize: NSCollectionLayoutSize(
-                widthDimension: .absolute(AppleUI.Metric.shelfCardW),
+                widthDimension: .absolute(itemWidth),
                 heightDimension: .absolute(itemHeight)
             ),
             subitems: [item]
         )
         let section = NSCollectionLayoutSection(group: group)
         section.orthogonalScrollingBehavior = .continuous
-        section.interGroupSpacing = AppleUI.Metric.cardSpacing
-        section.contentInsets = NSDirectionalEdgeInsets(
+        section.interGroupSpacing = spacing
+        section.contentInsets = insets
+        return section
+    }
+
+    /// 独立横向货架布局（详情页相关推荐等页面）。
+    static func horizontalShelf(
+        itemWidth: CGFloat = AppleUI.Metric.shelfCardW,
+        itemHeight: CGFloat,
+        spacing: CGFloat = AppleUI.Metric.cardSpacing,
+        insets: NSDirectionalEdgeInsets = NSDirectionalEdgeInsets(
             top: 0,
             leading: AppleUI.Metric.pageMargin,
             bottom: 0,
             trailing: AppleUI.Metric.pageMargin
         )
-        return UICollectionViewCompositionalLayout(section: section)
+    ) -> UICollectionViewCompositionalLayout {
+        UICollectionViewCompositionalLayout(section: horizontalSection(
+            itemWidth: itemWidth,
+            itemHeight: itemHeight,
+            spacing: spacing,
+            insets: insets
+        ))
     }
 
-    /// Hero 轮播：纵向滚动的容器里，section 横向正交滚动 + 按组吸附（一屏一张）。
-    static func heroCarousel() -> UICollectionViewCompositionalLayout {
+    /// Hero 轮播 section：横向正交滚动 + 按组吸附（一屏一张，手指拖动切页，无箭头）。
+    static func heroSection(height: CGFloat) -> NSCollectionLayoutSection {
         let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
             widthDimension: .fractionalWidth(1),
             heightDimension: .fractionalHeight(1)
@@ -362,34 +388,47 @@ enum ShelfLayout {
         let group = NSCollectionLayoutGroup.horizontal(
             layoutSize: NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
-                heightDimension: .fractionalHeight(1)
+                heightDimension: .absolute(height)
             ),
             subitems: [item]
         )
         let section = NSCollectionLayoutSection(group: group)
         section.orthogonalScrollingBehavior = .groupPaging
-        return UICollectionViewCompositionalLayout(section: section)
+        return section
+    }
+
+    /// 独立 Hero 轮播布局。
+    static func heroCarousel(height: CGFloat) -> UICollectionViewCompositionalLayout {
+        UICollectionViewCompositionalLayout(section: heroSection(height: height))
     }
 }
 
 // MARK: Hero 卡
 
-/// Hero 卡（画面在上、文字在下，Apple TV iOS 的做法）：
-/// 封面（16:9、圆角 12、左右留 20 边距）→ 下方标题 22 Bold（最多 2 行）
-/// → 上下文一行（UP 名 · 多久前）→ 按钮行（播放 + 更多）。
-/// 文字不再压在封面上，任何封面都不会撞。
+/// Hero 卡（16:9 全宽出血）：封面 + 底部渐变遮罩（最多盖住画面 42%，不压主体 /
+/// 封面的美术字）→ 遮罩内标题 22 Bold 白 + 上下文一行 → 下方按钮行（播放 + 更多）。
+/// 分页点由外层 collection view 的独立 section 渲染，这里不放任何滚动容器。
 final class HeroSlideView: UIView {
     /// 封面高度相对宽度的比例。
     static let artworkRatio: CGFloat = 9.0 / 16.0
+    /// 按钮行：上间距 12 + 按钮高 40 + 下间距 12。
+    private static let controlsHeight: CGFloat = 64
+
+    /// Hero 单页总高（分页点另占一个 section）。
+    static func totalHeight(forWidth width: CGFloat) -> CGFloat {
+        width * artworkRatio + controlsHeight
+    }
+
+    private let artwork = UIView()
+    private let bottomGradient = CAGradientLayer()
 
     init(entry: MobileHomeEntry, onPlay: @escaping () -> Void, onMore: @escaping () -> Void) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = .clear
-        clipsToBounds = false
+        clipsToBounds = true
 
-        // 封面：16:9 全宽出血，不圆角、不压字。
-        let artwork = UIView()
+        // 封面：16:9 全宽出血，不圆角。
         artwork.translatesAutoresizingMaskIntoConstraints = false
         artwork.backgroundColor = AppleUI.Role.surface3
         artwork.clipsToBounds = true
@@ -399,16 +438,31 @@ final class HeroSlideView: UIView {
         image.setImage(url: entry.video.coverURL)
         artwork.addFilling(image)
 
-        // 标题
+        // 底部 90pt 深色渐变：顶边透明 → 45% 高度处 .45 → 底边 .8（只从底部往上渐隐）。
+        bottomGradient.colors = [
+            UIColor.black.withAlphaComponent(0.8).cgColor,
+            UIColor.black.withAlphaComponent(0.45).cgColor,
+            UIColor.black.withAlphaComponent(0).cgColor,
+        ]
+        bottomGradient.locations = [0, 0.45, 1]
+        bottomGradient.startPoint = CGPoint(x: 0.5, y: 1)
+        bottomGradient.endPoint = CGPoint(x: 0.5, y: 0)
+        artwork.layer.addSublayer(bottomGradient)
+
+        // 标题（白字 + 轻投影，最多 2 行）
         let title = UILabel(
             text: entry.video.title,
             font: AppleUI.Semantic.heroTitle,
-            color: AppleUI.Role.textPrimary,
+            color: .white,
             lines: 2
         )
         title.lineBreakMode = .byTruncatingTail
         title.isUserInteractionEnabled = false
-        addSubview(title)
+        title.layer.shadowColor = UIColor.black.cgColor
+        title.layer.shadowOpacity = 0.45
+        title.layer.shadowRadius = 3
+        title.layer.shadowOffset = CGSize(width: 0, height: 1)
+        artwork.addSubview(title)
 
         // 上下文：UP 名 · 多久前
         let owner = entry.video.ownerName.isEmpty ? "未知 UP 主" : entry.video.ownerName
@@ -416,11 +470,15 @@ final class HeroSlideView: UIView {
         let context = UILabel(
             text: ago.isEmpty ? owner : "\(owner) · \(ago)",
             font: AppleUI.Semantic.meta,
-            color: AppleUI.Role.textSecondary
+            color: UIColor.white.withAlphaComponent(0.82)
         )
         context.lineBreakMode = .byTruncatingTail
         context.isUserInteractionEnabled = false
-        addSubview(context)
+        context.layer.shadowColor = UIColor.black.cgColor
+        context.layer.shadowOpacity = 0.4
+        context.layer.shadowRadius = 2
+        context.layer.shadowOffset = CGSize(width: 0, height: 1)
+        artwork.addSubview(context)
 
         let play = HeroPlayButton(title: "播放") { onPlay() }
         addSubview(play)
@@ -434,19 +492,19 @@ final class HeroSlideView: UIView {
             artwork.trailingAnchor.constraint(equalTo: trailingAnchor),
             artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: Self.artworkRatio),
 
-            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 12),
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            title.leadingAnchor.constraint(equalTo: artwork.leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            title.trailingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            title.bottomAnchor.constraint(equalTo: context.topAnchor, constant: -4),
             title.heightAnchor.constraint(lessThanOrEqualToConstant: 56),
 
-            context.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
-            context.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            context.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            context.leadingAnchor.constraint(equalTo: artwork.leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            context.trailingAnchor.constraint(lessThanOrEqualTo: artwork.trailingAnchor, constant: -AppleUI.Metric.pageMargin),
+            context.bottomAnchor.constraint(equalTo: artwork.bottomAnchor, constant: -12),
 
             play.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            play.topAnchor.constraint(equalTo: context.bottomAnchor, constant: 10),
+            play.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 12),
             play.heightAnchor.constraint(equalToConstant: 40),
-            play.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            play.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
 
             more.leadingAnchor.constraint(equalTo: play.trailingAnchor, constant: 10),
             more.centerYAnchor.constraint(equalTo: play.centerYAnchor),
@@ -458,6 +516,18 @@ final class HeroSlideView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 遮罩最多盖住画面 42%，不压封面的美术字。
+        let band = min(90, artwork.bounds.height * 0.42)
+        bottomGradient.frame = CGRect(
+            x: 0,
+            y: artwork.bounds.height - band,
+            width: artwork.bounds.width,
+            height: band
+        )
+    }
 }
 
 /// Hero 的粉色「播放」按钮：高 40、圆角 12、play 图标 + 文字 16 Semibold。
@@ -541,140 +611,9 @@ final class HeroMoreButton: UIControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-// MARK: Hero 轮播
+// MARK: Hero 页 cell + 分页点
 
-/// Hero 轮播：横向可滑动、一屏一张（snap），下方 6pt 分页点（当前项品牌粉）。
-final class HeroCarouselView: UIView {
-    private(set) var collectionView: UICollectionView!
-    private let dotsStack = UIStackView()
-    private var dotViews: [UIView] = []
-    private var entries: [MobileHomeEntry] = []
-    var onPlay: ((MobileHomeEntry) -> Void)?
-    var onMore: ((MobileHomeEntry) -> Void)?
-
-    init() {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: HeroCarouselView.makeLayout())
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
-        collectionView.backgroundColor = .clear
-        collectionView.showsHorizontalScrollIndicator = false
-        collectionView.showsVerticalScrollIndicator = false
-        collectionView.isPagingEnabled = true
-        collectionView.contentInsetAdjustmentBehavior = .never
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        collectionView.register(HeroSlideCell.self, forCellWithReuseIdentifier: HeroSlideCell.reuseID)
-        addSubview(collectionView)
-
-        dotsStack.axis = .horizontal
-        dotsStack.spacing = 6
-        dotsStack.alignment = .center
-        dotsStack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(dotsStack)
-
-        NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: topAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            collectionView.heightAnchor.constraint(equalTo: collectionView.widthAnchor, multiplier: 9.0 / 16.0, constant: 156),
-
-            dotsStack.topAnchor.constraint(equalTo: collectionView.bottomAnchor, constant: 6),
-            dotsStack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            dotsStack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            dotsStack.heightAnchor.constraint(equalToConstant: 8),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        collectionView.yieldHorizontalGestureToInnerScroll()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        // 一屏一张：item 宽度等于可视宽度。
-        if let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout {
-            layout.itemSize = collectionView.bounds.size
-        }
-    }
-
-    /// hero 用 flow layout + 分页：一屏一张，横向滑动切页。
-    static func makeLayout() -> UICollectionViewFlowLayout {
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = 0
-        layout.minimumInteritemSpacing = 0
-        layout.sectionInset = .zero
-        return layout
-    }
-
-    func configure(entries: [MobileHomeEntry]) {
-        self.entries = entries
-        rebuildDots()
-        collectionView.reloadData()
-        if !entries.isEmpty {
-            collectionView.setContentOffset(CGPoint(x: 0, y: 0), animated: false)
-        }
-    }
-
-    private func rebuildDots() {
-        dotsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        dotViews = []
-        for _ in entries.indices {
-            let dot = UIView()
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.layer.cornerRadius = 3
-            dot.layer.cornerCurve = .continuous
-            dot.backgroundColor = AppleUI.Role.textTertiary
-            NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 6),
-                dot.heightAnchor.constraint(equalToConstant: 6),
-            ])
-            dotsStack.addArrangedSubview(dot)
-            dotViews.append(dot)
-        }
-        updateDots(index: 0)
-    }
-
-    private func updateDots(index: Int) {
-        for (i, dot) in dotViews.enumerated() {
-            dot.backgroundColor = i == index ? AppleUI.Role.brand : AppleUI.Role.textTertiary
-        }
-    }
-}
-
-extension HeroCarouselView: UICollectionViewDataSource, UICollectionViewDelegate {
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        entries.count
-    }
-
-    func collectionView(
-        _ collectionView: UICollectionView,
-        cellForItemAt indexPath: IndexPath
-    ) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: HeroSlideCell.reuseID,
-            for: indexPath
-        ) as! HeroSlideCell
-        let entry = entries[indexPath.item]
-        cell.configure(entry: entry, onPlay: { [weak self] in self?.onPlay?(entry) },
-                        onMore: { [weak self] in self?.onMore?(entry) })
-        return cell
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        let width = scrollView.bounds.width
-        guard width > 0 else { return }
-        let index = Int((scrollView.contentOffset.x / width).rounded())
-        updateDots(index: max(0, min(index, dotViews.count - 1)))
-    }
-}
-
-/// Hero 轮播的 cell。
+/// Hero 轮播的单页 cell（外层 collection view 的正交 `.groupPaging` section 直接用它）。
 final class HeroSlideCell: UICollectionViewCell {
     static let reuseID = "HeroSlideCell"
     private var slide: HeroSlideView?
@@ -694,11 +633,73 @@ final class HeroSlideCell: UICollectionViewCell {
     }
 }
 
-// MARK: - 货架容器（横向 collection view）
+/// Hero 分页点：6pt 圆点、间距 6、居中，当前项品牌粉。
+/// 页数与当前页由外层 collection view 的 hero 正交滚动位置驱动。
+final class HeroDotsView: UIView {
+    private let stack = UIStackView()
+    private var dotViews: [UIView] = []
+    private var displayedCount = 0
+    private var displayedPage = 0
 
-/// 横向货架：卡宽 150、间距 12、左右边距 20、不吸附、惯性滑动。
-final class ShelfCollectionView: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
-    private(set) var collectionView: UICollectionView!
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.spacing = 6
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(count: Int, currentPage: Int) {
+        if count != displayedCount {
+            displayedCount = count
+            stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            dotViews = (0..<count).map { _ in
+                let dot = UIView()
+                dot.translatesAutoresizingMaskIntoConstraints = false
+                dot.layer.cornerRadius = 3
+                dot.layer.cornerCurve = .continuous
+                NSLayoutConstraint.activate([
+                    dot.widthAnchor.constraint(equalToConstant: 6),
+                    dot.heightAnchor.constraint(equalToConstant: 6),
+                ])
+                stack.addArrangedSubview(dot)
+                return dot
+            }
+        }
+        displayedPage = currentPage
+        for (i, dot) in dotViews.enumerated() {
+            dot.backgroundColor = i == currentPage ? AppleUI.Role.brand : AppleUI.Role.textTertiary
+        }
+    }
+}
+
+/// 承载分页点的 cell（首页 hero 后的独立 section）。
+final class HeroDotsCell: UICollectionViewCell {
+    static let reuseID = "HeroDotsCell"
+    let dots = HeroDotsView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addFilling(dots)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+// MARK: - 独立横向货架（详情页相关推荐等）
+
+/// 独立横向货架：正交 `.continuous` 滚动，卡宽 150、间距 12、左右边距 20，不吸附、惯性滑动。
+/// 只用于外层是普通 UIScrollView 的页面；首页直接用外层 collection view 的货架 section。
+final class ShelfRailView: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
+    private let collectionView: UICollectionView
     private var entries: [MobileHomeEntry] = []
     private var style: ShelfStyle = .standard
     private var showsLoginPrompt = false
@@ -707,13 +708,14 @@ final class ShelfCollectionView: UIView, UICollectionViewDataSource, UICollectio
     var onLogin: (() -> Void)?
 
     init() {
+        let collectionView = UICollectionView(
+            frame: .zero,
+            collectionViewLayout: ShelfLayout.horizontalShelf(itemHeight: ShelfStyle.standard.cardHeight)
+        )
+        self.collectionView = collectionView
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        collectionView = UICollectionView(
-            frame: .zero,
-            collectionViewLayout: ShelfCollectionView.makeLayout(itemHeight: ShelfStyle.standard.cardHeight)
-        )
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
         collectionView.showsHorizontalScrollIndicator = false
@@ -729,34 +731,13 @@ final class ShelfCollectionView: UIView, UICollectionViewDataSource, UICollectio
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        collectionView.yieldHorizontalGestureToInnerScroll()
-    }
-
-    /// 货架用 flow layout：卡宽 150、间距 12、左右边距 20，横向滚动，两端不吸附。
-    static func makeLayout(itemHeight: CGFloat) -> UICollectionViewFlowLayout {
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .horizontal
-        layout.itemSize = CGSize(width: AppleUI.Metric.shelfCardW, height: itemHeight)
-        layout.minimumLineSpacing = AppleUI.Metric.cardSpacing
-        layout.minimumInteritemSpacing = 0
-        layout.sectionInset = UIEdgeInsets(
-            top: 0,
-            left: AppleUI.Metric.pageMargin,
-            bottom: 0,
-            right: AppleUI.Metric.pageMargin
-        )
-        return layout
-    }
-
     /// 设置货架内容：`showsLoginPrompt` 为真时只显示登录引导卡。
     func configure(entries: [MobileHomeEntry], style: ShelfStyle, showsLoginPrompt: Bool) {
         self.entries = entries
         self.style = style
         self.showsLoginPrompt = showsLoginPrompt
         collectionView.setCollectionViewLayout(
-            ShelfCollectionView.makeLayout(itemHeight: style.cardHeight),
+            ShelfLayout.horizontalShelf(itemHeight: style.cardHeight),
             animated: false
         )
         collectionView.reloadData()
@@ -812,20 +793,7 @@ final class ShelfLoginPromptCell: UICollectionViewCell {
     }
 }
 
-/// 承载横向货架的 cell（首页分区用）。
-final class ShelfCollectionCell: UICollectionViewCell {
-    static let reuseID = "ShelfCollectionCell"
-    let shelf = ShelfCollectionView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        contentView.addFilling(shelf)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
-/// 分区标题行的 cell（首页分区用）。
+/// 分区标题行的 cell。
 final class ShelfHeaderCell: UICollectionViewCell {
     static let reuseID = "ShelfHeaderCell"
     private var header: ShelfSectionHeaderView?
@@ -846,19 +814,6 @@ final class ShelfHeaderCell: UICollectionViewCell {
         )
         header = view
     }
-}
-
-/// 承载 hero 轮播的 cell。
-final class HeroCarouselCell: UICollectionViewCell {
-    static let reuseID = "HeroCarouselCell"
-    let carousel = HeroCarouselView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        contentView.addFilling(carousel)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 // MARK: - 列表行（分区二级页）
