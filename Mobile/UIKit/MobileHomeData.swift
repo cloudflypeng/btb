@@ -110,7 +110,7 @@ final class MobileHomeShelfModel {
     func applyRecommend(model: AppModel) {
         recommend = Array(model.videos.prefix(10)).map { MobileHomeEntry(video: $0) }
         if hero.isEmpty {
-            hero = Array(recommend.prefix(1))
+            hero = Self.heroFill(special: [], recommend: recommend)
         }
         applyHeroTestSeedIfNeeded()
     }
