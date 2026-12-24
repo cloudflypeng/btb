@@ -86,9 +86,21 @@ final class MobileMessageViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateBottomInset()
         if let footer = tableView.tableFooterView, footer.frame.width != tableView.bounds.width {
             footer.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52)
             tableView.tableFooterView = footer
+        }
+    }
+
+    /// 底部给玻璃标签栏（含安全区）留位置：最后一条会话不能被标签栏压住。
+    private func updateBottomInset() {
+        let tabHeight = tabBarController?.tabBar.bounds.height ?? 0
+        let safeBottom = view.safeAreaInsets.bottom
+        let bottom = max(tabHeight + safeBottom, AppleUI.Metric.contentBottomInset)
+        if abs(tableView.contentInset.bottom - bottom) > 0.5 {
+            tableView.contentInset.bottom = bottom
+            tableView.verticalScrollIndicatorInsets.bottom = bottom
         }
     }
 

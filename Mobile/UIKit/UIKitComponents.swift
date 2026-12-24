@@ -516,9 +516,8 @@ final class FeedIconButton: UIControl {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: AppleUI.Metric.hitArea),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
             heightAnchor.constraint(equalToConstant: AppleUI.Metric.hitArea),
         ])
 
@@ -531,6 +530,12 @@ final class FeedIconButton: UIControl {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 视觉间距按规格收紧（图标 16 + 间距 22），命中区仍保持 44 高、横向向外扩 11pt。
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let expanded = bounds.insetBy(dx: -11, dy: 0)
+        return expanded.contains(point)
+    }
 
     func setSymbol(_ symbol: String) {
         iconView.image = UIImage(

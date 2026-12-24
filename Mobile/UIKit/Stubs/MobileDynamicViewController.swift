@@ -68,7 +68,19 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateBottomInset()
         autoLoadMoreIfContentFits()
+    }
+
+    /// 底部给玻璃标签栏（含安全区）留位置：最后一条动态不能被标签栏压住。
+    private func updateBottomInset() {
+        let tabHeight = tabBarController?.tabBar.bounds.height ?? 0
+        let safeBottom = view.safeAreaInsets.bottom
+        let bottom = max(tabHeight + safeBottom, AppleUI.Metric.contentBottomInset)
+        if abs(scrollView.contentInset.bottom - bottom) > 0.5 {
+            scrollView.contentInset.bottom = bottom
+            scrollView.verticalScrollIndicatorInsets.bottom = bottom
+        }
     }
 
     // MARK: 构建界面
