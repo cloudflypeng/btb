@@ -30,8 +30,8 @@ final class PlayerControlsView: UIView {
 
     // MARK: 子视图
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let dimView = UIView()
+    // 控制层不做毛玻璃：只有顶部 64pt / 底部 120pt 的纯渐变遮罩，
+    // 控件本身用半透明纯色底（黑 35%），视频画面始终看得清。
     private let topScrim = CAGradientLayer()
     private let bottomScrim = CAGradientLayer()
     private let scrimHost = UIView()
@@ -65,15 +65,6 @@ final class PlayerControlsView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = true
 
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        blurView.isUserInteractionEnabled = false
-        addSubview(blurView)
-
-        dimView.translatesAutoresizingMaskIntoConstraints = false
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.30)
-        dimView.isUserInteractionEnabled = false
-        addSubview(dimView)
-
         scrimHost.translatesAutoresizingMaskIntoConstraints = false
         scrimHost.isUserInteractionEnabled = false
         scrimHost.layer.addSublayer(topScrim)
@@ -87,21 +78,11 @@ final class PlayerControlsView: UIView {
         addSubview(pauseIcon)
         addSubview(bottomStack)
 
-        for sub in [blurView, dimView, scrimHost, topBar, pauseIcon, bottomStack] {
+        for sub in [scrimHost, topBar, pauseIcon, bottomStack] {
             sub.translatesAutoresizingMaskIntoConstraints = false
         }
 
         NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            dimView.topAnchor.constraint(equalTo: topAnchor),
-            dimView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            dimView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            dimView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
             scrimHost.topAnchor.constraint(equalTo: topAnchor),
             scrimHost.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrimHost.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -156,6 +137,9 @@ final class PlayerControlsView: UIView {
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)
         ), for: .normal)
         dismissButton.tintColor = .white
+        dismissButton.backgroundColor = Self.controlBackground
+        dismissButton.layer.cornerRadius = 22
+        dismissButton.clipsToBounds = true
         dismissButton.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
         dismissButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         dismissButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -167,6 +151,9 @@ final class PlayerControlsView: UIView {
         routePicker.prioritizesVideoDevices = true
         routePicker.tintColor = .white
         routePicker.activeTintColor = .white
+        routePicker.backgroundColor = Self.controlBackground
+        routePicker.layer.cornerRadius = 22
+        routePicker.clipsToBounds = true
         routePicker.widthAnchor.constraint(equalToConstant: 44).isActive = true
         routePicker.heightAnchor.constraint(equalToConstant: 44).isActive = true
         routePicker.accessibilityLabel = "投屏"
@@ -176,6 +163,9 @@ final class PlayerControlsView: UIView {
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
         ), for: .normal)
         moreButton.tintColor = .white
+        moreButton.backgroundColor = Self.controlBackground
+        moreButton.layer.cornerRadius = 22
+        moreButton.clipsToBounds = true
         moreButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         moreButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         moreButton.accessibilityLabel = "更多"
@@ -237,10 +227,16 @@ final class PlayerControlsView: UIView {
         bottomStack.addArrangedSubview(bottomRow)
     }
 
+    /// 控件底色：半透明纯色（黑 35%），代替原来的毛玻璃。
+    static let controlBackground = UIColor.black.withAlphaComponent(0.35)
+
     private func configureBarButton(_ button: UIButton) {
         button.tintColor = .white
         button.setTitleColor(.white, for: .normal)
         button.translatesAutoresizingMaskIntoConstraints = false
+        button.backgroundColor = Self.controlBackground
+        button.layer.cornerRadius = 22
+        button.clipsToBounds = true
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             button.heightAnchor.constraint(equalToConstant: 44),

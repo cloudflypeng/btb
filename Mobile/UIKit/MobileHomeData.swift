@@ -71,6 +71,8 @@ final class MobileHomeSectionsModel {
     var ranking: [MobileHomeEntry] = []
     /// 「关注更新」：关注的 UP 主更新的视频。
     var follow: [MobileHomeEntry] = []
+    /// hero 轮播：特别关注 UP 主的新投稿（未登录或没有特别关注时为空，页面回落到普通推荐）。
+    var heroAttention: [MobileHomeEntry] = []
 
     // MARK: 等待状态
 
@@ -101,6 +103,22 @@ final class MobileHomeSectionsModel {
         await loadRanking(model: model)
         await loadLatest(model: model)
         await loadFollow(model: model)
+        await loadHeroAttention(model: model)
+    }
+
+    /// hero 用：特别关注（tag -10）的 UP 主最新投稿。
+    ///
+    /// 未登录或没有特别关注时为空，hero 回落成一条普通推荐视频。
+    func loadHeroAttention(model: AppModel) async {
+        guard model.coreState == .ready, model.hasAccount else {
+            heroAttention = []
+            return
+        }
+        do {
+            heroAttention = try await model.fetchAttentionUpdates()
+        } catch {
+            heroAttention = []
+        }
     }
 
     /// 热门榜：`video.rank`。榜单同时是 hero 卡的来源。
@@ -176,6 +194,7 @@ final class MobileHomeSectionsModel {
         await loadRanking(model: model)
         await loadLatest(model: model)
         await loadFollow(model: model)
+        await loadHeroAttention(model: model)
     }
 
     /// 单个分区重试。
@@ -209,6 +228,37 @@ extension AppModel {
             throw BBCoreError.upstream(code: response.code, message: response.message ?? "未知错误")
         }
         return (response.data?.list ?? []).compactMap(VideoItem.init(hot:))
+    }
+
+    /// 首页 hero：特别关注 UP 主的新投稿。
+    ///
+    /// 特别关注名单走 `user.follow_tag_members`（tag -10），再从关注动态里筛出这些 UP 主的投稿。
+    func fetchAttentionUpdates() async throws -> [MobileHomeEntry] {
+        let specials = await specialFollowMidsForBadges()
+        guard !specials.isEmpty else { return [] }
+        let value = try await core.call("dynamic.feed", params: ["type": .string("video")])
+        let response = try CoreCoding.decode(UpstreamResponse<DynamicFeedResult>.self, from: value)
+        guard response.code == 0 else {
+            throw BBCoreError.upstream(code: response.code, message: response.message ?? "未知错误")
+        }
+        var result: [MobileHomeEntry] = []
+        var seen = Set<String>()
+        for item in response.data?.items ?? [] {
+            guard let card = DynamicModelParser.card(from: item),
+                  let attachment = card.attachment.video,
+                  let mid = card.author.mid,
+                  specials.contains(mid),
+                  seen.insert(attachment.bvid).inserted else { continue }
+            let video = VideoItem(
+                dynamicVideo: attachment,
+                ownerName: card.author.name,
+                ownerFaceURL: card.author.avatarURL,
+                ownerMid: mid
+            )
+            result.append(MobileHomeEntry(video: video, viewText: attachment.playText))
+            if result.count >= 8 { break }
+        }
+        return result
     }
 
     /// 首页「关注更新」：关注的 UP 主的视频动态（`dynamic.feed` type=video）。

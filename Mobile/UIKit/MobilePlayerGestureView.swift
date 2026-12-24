@@ -123,6 +123,8 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
     var onDoubleTap: ((MobilePlayerDoubleTapZone) -> Void)?
     var onDismissPull: ((CGFloat) -> Void)?
     var onDismissResult: ((Bool) -> Void)?
+    /// 左缘 20pt 内起手左滑 → 返回上一级（关闭播放页）。
+    var onEdgeBack: (() -> Void)?
     var onPinch: ((CGFloat) -> Void)?
 
     weak var playback: MobilePlaybackController?
@@ -155,12 +157,15 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
     /// 下滑收起的距离 / 预测位移阈值。
     private static let dismissDistance: CGFloat = 110
     private static let dismissProjected: CGFloat = 240
-    /// 横屏左缘退出的宽度与距离。
-    private static let edgeZone: CGFloat = 28
+    /// 横屏左缘退出的距离。
     private static let edgeDistance: CGFloat = 90
+    /// 左缘返回带：宽度 20pt，带内优先判为返回，带外才是横向拖动进度。
+    private static let edgeBackZone: CGFloat = 20
+    /// 左滑返回的提交距离（松手时左滑超过这个距离就返回）。
+    private static let edgeBackDistance: CGFloat = 60
 
     private enum DragMode {
-        case none, seek, brightness, volume, dismiss, edgeDismiss
+        case none, seek, brightness, volume, dismiss, edgeDismiss, edgeBack
     }
 
     private var mode: DragMode = .none
@@ -357,20 +362,31 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
         let dy = abs(translation.y)
         let horizontal = dx > dy * Self.horizontalRatio
         if horizontal {
-            if allowsEdgeDismiss,
-               startPoint.x <= Self.edgeZone,
-               translation.x > 0 {
-                mode = .edgeDismiss
-                hudModel?.showLevel(MobilePlayerHUD(
-                    kind: .edge,
-                    icon: "chevron.left",
-                    text: "继续右滑退出"
-                ))
-            } else {
-                mode = .seek
-                startValue = playback.currentTime
-                playback.isScrubbing = true
+            if startPoint.x <= Self.edgeBackZone {
+                // 左缘 20pt 带内：向左拖 → 返回上一级（优先于拖动进度）。
+                if translation.x < 0 {
+                    mode = .edgeBack
+                    hudModel?.showLevel(MobilePlayerHUD(
+                        kind: .edge,
+                        icon: "arrow.left",
+                        text: "继续左滑返回"
+                    ))
+                    return
+                }
+                // 横屏左缘右滑退出（原有行为）。
+                if allowsEdgeDismiss, translation.x > 0 {
+                    mode = .edgeDismiss
+                    hudModel?.showLevel(MobilePlayerHUD(
+                        kind: .edge,
+                        icon: "chevron.left",
+                        text: "继续右滑退出"
+                    ))
+                    return
+                }
             }
+            mode = .seek
+            startValue = playback.currentTime
+            playback.isScrubbing = true
         } else if allowsDismissDrag && !controlsVisible {
             // 控制层隐藏时，竖向下滑＝收起播放页（与亮度 / 音量互斥）。
             mode = .dismiss
@@ -420,6 +436,13 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
                 icon: "chevron.left",
                 text: progress >= 1 ? "松手退出" : "继续右滑退出"
             ))
+        case .edgeBack:
+            let progress = min(max(-translation.x / Self.edgeBackDistance, 0), 1)
+            hudModel?.showLevel(MobilePlayerHUD(
+                kind: .edge,
+                icon: "arrow.left",
+                text: progress >= 1 ? "松手返回" : "继续左滑返回"
+            ))
         case .none:
             break
         }
@@ -442,6 +465,14 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
             hudModel?.clearHUD()
             if !cancelled, translation.x > Self.edgeDistance {
                 onDismissResult?(true)
+            }
+        case .edgeBack:
+            hudModel?.clearHUD()
+            // 松手时左滑超过 60pt（或预测位移更大）→ 返回上一级。
+            let travel = -translation.x
+            if !cancelled, travel > Self.edgeBackDistance {
+                MobileHaptics.light()
+                onEdgeBack?()
             }
         case .none:
             break

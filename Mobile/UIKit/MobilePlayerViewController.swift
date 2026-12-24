@@ -1219,6 +1219,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         gestureView.onDoubleTap = { [weak self] zone in self?.handleDoubleTap(zone) }
         gestureView.onDismissPull = { [weak self] pull in self?.handleDismissPull(pull) }
         gestureView.onDismissResult = { [weak self] committed in self?.handleDismissResult(committed) }
+        // 左缘 20pt 起手左滑 → 返回上一级（与返回按钮同一条路径）。
+        gestureView.onEdgeBack = { [weak self] in self?.close() }
         gestureView.onPinch = { [weak self] magnification in self?.handlePinch(magnification) }
 
         hudModel.onChange = { [weak self] in

@@ -241,6 +241,7 @@ final class MobileHomeViewController: UIViewController {
             _ = self.sections.latest
             _ = self.sections.ranking
             _ = self.sections.follow
+            _ = self.sections.heroAttention
             _ = self.sections.latestPending
             _ = self.sections.latestFailed
             _ = self.sections.rankingPending
@@ -376,7 +377,8 @@ final class MobileHomeViewController: UIViewController {
     }
 
     private func applyHero() {
-        let hero = sections.ranking.first
+        // hero：优先「特别关注」的更新，没有特别关注（或未登录）时回落到一条普通推荐。
+        let hero = sections.heroAttention.first ?? sections.ranking.first
         let signature: String
         if let hero {
             signature = "\(hero.id)|\(hero.video.title)|\(hero.subtitle)|\(hero.video.durationText)|\(hero.video.coverURL?.absoluteString ?? "")"
