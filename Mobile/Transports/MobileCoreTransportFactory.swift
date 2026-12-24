@@ -10,6 +10,12 @@ enum MobileCoreTransportFactory {
         }
 #endif
 #if canImport(BTBCore)
+        // The native Swift core answers the read-only calls straight from the
+        // device; the embedded Go core keeps the calls that need the app
+        // signature, gRPC, live sockets and downloads.
+        if let directory = try? BiliDataDirectory.prepared() {
+            return NativeCoreTransport.make(fallback: EmbeddedTransport(), dataDirectory: directory)
+        }
         return EmbeddedTransport()
 #else
         // The iOS app runs bbcore inside its own process through the BTBCore
