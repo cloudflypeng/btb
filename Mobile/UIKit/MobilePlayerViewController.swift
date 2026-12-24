@@ -256,8 +256,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         infoScroll.alwaysBounceVertical = true
         infoScroll.delegate = self
         infoScroll.keyboardDismissMode = .interactive
-        // 相关推荐是横滑货架：外层滚动时不取消落在内层的触摸。
-        infoScroll.canCancelContentTouches = false
+        // 相关推荐用正交横向货架，外层只负责纵向滚动，不抢内层手势。
         view.addSubview(infoScroll)
 
         infoStack.axis = .vertical
@@ -675,7 +674,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
             empty.heightAnchor.constraint(equalToConstant: 64).isActive = true
             container.addArrangedSubview(empty)
         } else {
-            let shelf = ShelfCollectionView()
+            let shelf = ShelfRailView()
             let entries = model.relatedVideos.prefix(12).map { MobileHomeEntry(video: $0) }
             shelf.configure(entries: entries, style: .standard, showsLoginPrompt: false)
             shelf.onSelect = { [weak self] entry in self?.playRelated(entry.video) }

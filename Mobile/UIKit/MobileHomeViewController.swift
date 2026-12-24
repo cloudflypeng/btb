@@ -1,11 +1,12 @@
 import UIKit
 
-/// 首页（UIKit 版）：顶栏（头像 + 搜索）→ hero 轮播（全宽出血）
-/// → 三个分区（推荐视频 / 热门视频 / 订阅更新），每个分区一个横向货架。
+/// 首页（UIKit 版）：顶栏（头像 + 搜索）→ hero 轮播 → 三个分区（推荐视频 / 热门视频 / 订阅更新）。
 ///
-/// 整页是 `UICollectionView` + compositional layout：
-/// - section 0：hero 轮播（出血铺满，下面跟分页点）
-/// - section 1...3：分区标题行 + 横向货架
+/// 整页是**一个** `UICollectionView` + compositional layout，所有横向内容都是正交滚动 section：
+/// - hero：`.groupPaging` 正交 section（一屏一张，手指可拖动切页，无箭头）+ 独立分页点 section
+/// - 每个分区：独立标题 section + `.continuous` 正交货架 section
+///
+/// 不再把横向 collection view 嵌进外层 cell（那样外层会抢走 pan 手势，货架滑不动）。
 final class MobileHomeViewController: UIViewController {
 
     // MARK: 依赖
@@ -20,6 +21,24 @@ final class MobileHomeViewController: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // MARK: 布局分区
+
+    private enum SectionPart {
+        case hero
+        case heroDots
+        case header(MobileHomeSection)
+        case shelf(MobileHomeSection)
+    }
+
+    private var sectionParts: [SectionPart] {
+        var parts: [SectionPart] = [.hero, .heroDots]
+        for section in MobileHomeSection.allCases {
+            parts.append(.header(section))
+            parts.append(.shelf(section))
+        }
+        return parts
+    }
 
     // MARK: 视图
 
@@ -37,9 +56,16 @@ final class MobileHomeViewController: UIViewController {
     private var requestedLoad = false
     private var currentAvatarURL: URL?
     private var lastLayoutWidth: CGFloat = 0
-    /// 返回首页时恢复滚动位置。
+    /// 返回首页时恢复滚动位置 + hero 页码。
     private var savedOffset: CGPoint?
+    private var savedHeroPage = 0
     private var needsOffsetRestore = false
+    private var needsHeroPageRestore = false
+    private var heroPage = 0
+    /// 观察 hero 正交滚动视图的横向位置，驱动 6pt 分页点。
+    private var heroScrollObservation: NSKeyValueObservation?
+    private var observedHeroScrollView: UIScrollView?
+
     private var heroSignature = "\u{0}"
     private var shelfSignatures: [String] = []
 
@@ -59,12 +85,14 @@ final class MobileHomeViewController: UIViewController {
         navigationController?.setNavigationBarHidden(true, animated: animated)
         if savedOffset != nil {
             needsOffsetRestore = true
+            needsHeroPageRestore = true
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         savedOffset = collectionView.contentOffset
+        savedHeroPage = heroPage
     }
 
     override func viewDidLayoutSubviews() {
@@ -75,10 +103,12 @@ final class MobileHomeViewController: UIViewController {
             lastLayoutWidth = width
             collectionView.setCollectionViewLayout(makeLayout(), animated: false)
         }
+        bindHeroPagination()
         if needsOffsetRestore, let offset = savedOffset, collectionView.contentSize.height > offset.y {
             collectionView.setContentOffset(offset, animated: false)
             needsOffsetRestore = false
         }
+        restoreHeroPageIfNeeded()
     }
 
     /// 底部给标签栏（含安全区）留位置：最后一个分区不能被玻璃标签栏压住。
@@ -170,17 +200,15 @@ final class MobileHomeViewController: UIViewController {
         collectionView.backgroundColor = AppleUI.Role.background
         collectionView.alwaysBounceVertical = true
         collectionView.showsVerticalScrollIndicator = false
-        // 横向手势留给内层（hero 轮播、横滑货架）：
-        // 外层开始滚动时不取消已经落在内层 collection view 上的触摸，否则横滑货架滑不动。
-        collectionView.isDirectionalLockEnabled = true
-        collectionView.canCancelContentTouches = false
         collectionView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: AppleUI.Metric.contentBottomInset, right: 0)
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.dataSource = self
         collectionView.delegate = self
-        collectionView.register(HeroCarouselCell.self, forCellWithReuseIdentifier: HeroCarouselCell.reuseID)
+        collectionView.register(HeroSlideCell.self, forCellWithReuseIdentifier: HeroSlideCell.reuseID)
+        collectionView.register(HeroDotsCell.self, forCellWithReuseIdentifier: HeroDotsCell.reuseID)
         collectionView.register(ShelfHeaderCell.self, forCellWithReuseIdentifier: ShelfHeaderCell.reuseID)
-        collectionView.register(ShelfCollectionCell.self, forCellWithReuseIdentifier: ShelfCollectionCell.reuseID)
+        collectionView.register(ShelfVideoCardCell.self, forCellWithReuseIdentifier: ShelfVideoCardCell.reuseID)
+        collectionView.register(ShelfLoginPromptCell.self, forCellWithReuseIdentifier: ShelfLoginPromptCell.reuseID)
         view.addSubview(collectionView)
 
         refreshControl.tintColor = AppleUI.Role.brand
@@ -195,54 +223,116 @@ final class MobileHomeViewController: UIViewController {
         ])
     }
 
-    /// 首页布局：section 0 = hero 轮播，section 1...3 = 标题行 + 横向货架。
+    /// 首页布局：hero（`.groupPaging`）+ 分页点 + 每分区标题与 `.continuous` 货架。
     private func makeLayout() -> UICollectionViewCompositionalLayout {
-        let heroHeight = view.bounds.width * 9.0 / 16.0 + 170
-        let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
-            guard let self else { return nil }
-            if sectionIndex == 0 {
+        let heroHeight = HeroSlideView.totalHeight(forWidth: view.bounds.width)
+        return UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
+            guard let self, let part = self.sectionParts[safe: sectionIndex] else { return nil }
+            switch part {
+            case .hero:
+                return ShelfLayout.heroSection(height: heroHeight)
+
+            case .heroDots:
                 let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
                     widthDimension: .fractionalWidth(1),
-                    heightDimension: .absolute(heroHeight)
+                    heightDimension: .absolute(18)
                 ))
                 let group = NSCollectionLayoutGroup.horizontal(
                     layoutSize: NSCollectionLayoutSize(
                         widthDimension: .fractionalWidth(1),
-                        heightDimension: .absolute(heroHeight)
+                        heightDimension: .absolute(18)
                     ),
                     subitems: [item]
                 )
-                return NSCollectionLayoutSection(group: group)
-            }
-            guard let section = MobileHomeSection.allCases[safe: sectionIndex - 1] else { return nil }
-            let style = section.shelfStyle
-            let header = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1),
-                heightDimension: .absolute(AppleUI.Metric.hitArea)
-            ))
-            let body = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1),
-                heightDimension: .absolute(style.cardHeight)
-            ))
-            let group = NSCollectionLayoutGroup.vertical(
-                layoutSize: NSCollectionLayoutSize(
+                let section = NSCollectionLayoutSection(group: group)
+                section.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0)
+                return section
+
+            case .header:
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
                     widthDimension: .fractionalWidth(1),
-                    heightDimension: .absolute(AppleUI.Metric.hitArea + AppleUI.Metric.sectionTitleGap + style.cardHeight)
-                ),
-                subitems: [header, body]
-            )
-            group.interItemSpacing = .fixed(AppleUI.Metric.sectionTitleGap)
-            let layoutSection = NSCollectionLayoutSection(group: group)
-            // 货架自己的 layout 已经有 20 的左右边距，这里不再重复加。
-            layoutSection.contentInsets = NSDirectionalEdgeInsets(
-                top: AppleUI.Metric.sectionGapV,
-                leading: 0,
-                bottom: 0,
-                trailing: 0
-            )
-            return layoutSection
+                    heightDimension: .absolute(AppleUI.Metric.hitArea)
+                ))
+                let group = NSCollectionLayoutGroup.horizontal(
+                    layoutSize: NSCollectionLayoutSize(
+                        widthDimension: .fractionalWidth(1),
+                        heightDimension: .absolute(AppleUI.Metric.hitArea)
+                    ),
+                    subitems: [item]
+                )
+                let section = NSCollectionLayoutSection(group: group)
+                section.contentInsets = NSDirectionalEdgeInsets(
+                    top: AppleUI.Metric.sectionGapV,
+                    leading: 0,
+                    bottom: AppleUI.Metric.sectionTitleGap,
+                    trailing: 0
+                )
+                return section
+
+            case .shelf(let homeSection):
+                var section = ShelfLayout.horizontalSection(itemHeight: homeSection.shelfStyle.cardHeight)
+                section.contentInsets.top = 0
+                section.contentInsets.bottom = 0
+                return section
+            }
         }
-        return layout
+    }
+
+    // MARK: Hero 分页点
+
+    /// compositional layout 为 hero 正交 section 创建的横向滚动视图。
+    private var heroOrthogonalScrollView: UIScrollView? {
+        let heroHeight = HeroSlideView.totalHeight(forWidth: collectionView.bounds.width)
+        return collectionView.subviews.compactMap { $0 as? UIScrollView }.first { scroll in
+            scroll !== collectionView
+                && abs(scroll.bounds.width - collectionView.bounds.width) < 2
+                && abs(scroll.bounds.height - heroHeight) < 2
+        }
+    }
+
+    private func bindHeroPagination() {
+        let scroll = heroOrthogonalScrollView
+        guard scroll !== observedHeroScrollView else { return }
+        heroScrollObservation?.invalidate()
+        heroScrollObservation = nil
+        observedHeroScrollView = scroll
+        guard let scroll else { return }
+        heroScrollObservation = scroll.observe(\.contentOffset, options: [.initial, .new]) { [weak self] scrollView, _ in
+            guard let self else { return }
+            let width = scrollView.bounds.width
+            let count = self.heroEntries().count
+            guard width > 0, count > 0 else { return }
+            let page = Int((scrollView.contentOffset.x / width).rounded())
+            self.setHeroPage(max(0, min(page, count - 1)))
+        }
+    }
+
+    private func setHeroPage(_ page: Int) {
+        heroPage = page
+        updateHeroDots()
+    }
+
+    private func updateHeroDots() {
+        let entries = heroEntries()
+        guard !entries.isEmpty else { return }
+        let cell = collectionView.cellForItem(at: IndexPath(item: 0, section: 1)) as? HeroDotsCell
+        cell?.dots.configure(count: entries.count, currentPage: max(0, min(heroPage, entries.count - 1)))
+    }
+
+    private func restoreHeroPageIfNeeded() {
+        guard needsHeroPageRestore else { return }
+        guard let scroll = heroOrthogonalScrollView, scroll.bounds.width > 0 else { return }
+        let count = heroEntries().count
+        guard savedHeroPage < count else {
+            needsHeroPageRestore = false
+            return
+        }
+        let maxX = max(0, scroll.contentSize.width - scroll.bounds.width)
+        let x = min(CGFloat(savedHeroPage) * scroll.bounds.width, maxX)
+        if savedHeroPage > 0, x <= 0 { return }
+        scroll.setContentOffset(CGPoint(x: x, y: 0), animated: false)
+        setHeroPage(savedHeroPage)
+        needsHeroPageRestore = false
     }
 
     // MARK: 交互
@@ -376,7 +466,14 @@ final class MobileHomeViewController: UIViewController {
         let signature = entries.map { "\($0.id)#\($0.video.title)" }.joined(separator: ",")
         guard signature != heroSignature else { return }
         heroSignature = signature
+        heroPage = 0
         collectionView.reloadSections(IndexSet(integer: 0))
+        collectionView.reloadSections(IndexSet(integer: 1))
+        if !needsHeroPageRestore {
+            heroOrthogonalScrollView?.setContentOffset(.zero, animated: false)
+        }
+        bindHeroPagination()
+        updateHeroDots()
     }
 
     private func entries(for section: MobileHomeSection) -> [MobileHomeEntry] {
@@ -395,7 +492,7 @@ final class MobileHomeViewController: UIViewController {
             let signature = "\(section.rawValue)|\(loginPrompt)|\(entries.map(\.id).joined(separator: ","))"
             signatures.append(signature)
             if index < shelfSignatures.count, shelfSignatures[index] == signature { continue }
-            collectionView.reloadSections(IndexSet(integer: index + 1))
+            collectionView.reloadSections(IndexSet(integersIn: (2 + index * 2)...(3 + index * 2)))
         }
         shelfSignatures = signatures
     }
@@ -405,64 +502,85 @@ final class MobileHomeViewController: UIViewController {
 
 extension MobileHomeViewController: UICollectionViewDataSource, UICollectionViewDelegate {
     func numberOfSections(in collectionView: UICollectionView) -> Int {
-        1 + MobileHomeSection.allCases.count
+        sectionParts.count
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        section == 0 ? 1 : 2
+        guard let part = sectionParts[safe: section] else { return 0 }
+        switch part {
+        case .hero:
+            return heroEntries().count
+        case .heroDots, .header:
+            return 1
+        case .shelf(let homeSection):
+            return homeSection == .follow && !model.hasAccount ? 1 : entries(for: homeSection).count
+        }
     }
 
     func collectionView(
         _ collectionView: UICollectionView,
         cellForItemAt indexPath: IndexPath
     ) -> UICollectionViewCell {
-        if indexPath.section == 0 {
+        guard let part = sectionParts[safe: indexPath.section] else {
+            return UICollectionViewCell(frame: .zero)
+        }
+        switch part {
+        case .hero:
             let cell = collectionView.dequeueReusableCell(
-                withReuseIdentifier: HeroCarouselCell.reuseID,
+                withReuseIdentifier: HeroSlideCell.reuseID,
                 for: indexPath
-            ) as! HeroCarouselCell
-            let entries = heroEntries()
-            cell.carousel.configure(entries: entries)
-            cell.carousel.onPlay = { [weak self] entry in
-                self?.openVideo(entry.video)
-            }
-            cell.carousel.onMore = { [weak self] entry in
-                self?.openUPSpace(entry)
-            }
+            ) as! HeroSlideCell
+            let entry = heroEntries()[indexPath.item]
+            cell.configure(
+                entry: entry,
+                onPlay: { [weak self] in self?.openVideo(entry.video) },
+                onMore: { [weak self] in self?.openUPSpace(entry) }
+            )
             return cell
-        }
 
-        guard let section = MobileHomeSection.allCases[safe: indexPath.section - 1] else {
-            return collectionView.dequeueReusableCell(withReuseIdentifier: ShelfHeaderCell.reuseID, for: indexPath)
-        }
-        if indexPath.item == 0 {
+        case .heroDots:
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: HeroDotsCell.reuseID,
+                for: indexPath
+            ) as! HeroDotsCell
+            let entries = heroEntries()
+            cell.dots.configure(count: entries.count, currentPage: max(0, min(heroPage, entries.count - 1)))
+            return cell
+
+        case .header(let homeSection):
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: ShelfHeaderCell.reuseID,
                 for: indexPath
             ) as! ShelfHeaderCell
-            cell.configure(title: section.title) { [weak self] in
-                self?.openSection(section)
+            cell.configure(title: homeSection.title) { [weak self] in
+                self?.openSection(homeSection)
             }
             return cell
-        }
 
-        let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: ShelfCollectionCell.reuseID,
-            for: indexPath
-        ) as! ShelfCollectionCell
-        let loginPrompt = section == .follow && !model.hasAccount
-        cell.shelf.configure(
-            entries: entries(for: section),
-            style: section.shelfStyle,
-            showsLoginPrompt: loginPrompt
-        )
-        cell.shelf.onSelect = { [weak self] entry in
-            self?.openVideo(entry.video)
+        case .shelf(let homeSection):
+            if homeSection == .follow && !model.hasAccount {
+                let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: ShelfLoginPromptCell.reuseID,
+                    for: indexPath
+                ) as! ShelfLoginPromptCell
+                cell.configure(onLogin: { [weak self] in self?.model.presentLogin() })
+                return cell
+            }
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: ShelfVideoCardCell.reuseID,
+                for: indexPath
+            ) as! ShelfVideoCardCell
+            let entry = entries(for: homeSection)[indexPath.item]
+            cell.configure(entry: entry, style: homeSection.shelfStyle)
+            return cell
         }
-        cell.shelf.onLogin = { [weak self] in
-            self?.model.presentLogin()
-        }
-        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard case .shelf(let homeSection)? = sectionParts[safe: indexPath.section],
+              !(homeSection == .follow && !model.hasAccount) else { return }
+        let entry = entries(for: homeSection)[indexPath.item]
+        openVideo(entry.video)
     }
 }
 

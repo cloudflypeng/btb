@@ -340,59 +340,11 @@ final class MobileDynamicViewController: UIViewController, UIScrollViewDelegate 
         }
         frequentHost.addSubview(header)
 
-        let rail = UIScrollView()
-        rail.translatesAutoresizingMaskIntoConstraints = false
-        rail.showsHorizontalScrollIndicator = false
-        rail.showsVerticalScrollIndicator = false
-        rail.alwaysBounceVertical = false
-        rail.alwaysBounceHorizontal = false
-        rail.contentInsetAdjustmentBehavior = .never
-        let railStack = UIStackView()
-        railStack.axis = .horizontal
-        railStack.alignment = .top
-        railStack.spacing = 21
-        railStack.translatesAutoresizingMaskIntoConstraints = false
-        rail.addSubview(railStack)
-        NSLayoutConstraint.activate([
-            railStack.topAnchor.constraint(equalTo: rail.contentLayoutGuide.topAnchor),
-            railStack.bottomAnchor.constraint(equalTo: rail.contentLayoutGuide.bottomAnchor),
-            railStack.leadingAnchor.constraint(equalTo: rail.contentLayoutGuide.leadingAnchor, constant: 18),
-            railStack.trailingAnchor.constraint(equalTo: rail.contentLayoutGuide.trailingAnchor, constant: -18),
-            railStack.heightAnchor.constraint(equalTo: rail.heightAnchor),
-        ])
-
-        for up in ups {
-            let item = DynamicHitControl(pressScale: nil, haptic: false, onTap: { [weak self] in
-                guard let self else { return }
-                let route = MobileUPRoute(mid: up.mid, name: up.name, avatarURL: up.avatarURL)
-                self.navigationController?.pushViewController(MobileUpSpaceViewController(route: route), animated: true)
-            })
-            let avatar = RemoteImageView()
-            avatar.placeholderIcon = "person.crop.circle.fill"
-            avatar.backgroundColor = BiliUI.skeletonFill
-            avatar.layer.cornerRadius = 24
-            avatar.layer.cornerCurve = .continuous
-            avatar.clipsToBounds = true
-            avatar.isUserInteractionEnabled = false
-            avatar.setImage(url: up.avatarURL)
-            let name = DynamicFrequentNameView(text: up.name)
-            name.isUserInteractionEnabled = false
-            item.addSubview(avatar)
-            item.addSubview(name)
-            NSLayoutConstraint.activate([
-                item.widthAnchor.constraint(equalToConstant: 48),
-                item.heightAnchor.constraint(equalToConstant: 82),
-                avatar.topAnchor.constraint(equalTo: item.topAnchor),
-                avatar.centerXAnchor.constraint(equalTo: item.centerXAnchor),
-                avatar.widthAnchor.constraint(equalToConstant: 48),
-                avatar.heightAnchor.constraint(equalToConstant: 48),
-                name.topAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 6),
-                name.centerXAnchor.constraint(equalTo: item.centerXAnchor),
-            ])
-            item.isAccessibilityElement = true
-            item.accessibilityLabel = up.name
-            item.accessibilityTraits = .button
-            railStack.addArrangedSubview(item)
+        let rail = FrequentAvatarRailView()
+        rail.configure(ups: ups) { [weak self] up in
+            guard let self else { return }
+            let route = MobileUPRoute(mid: up.mid, name: up.name, avatarURL: up.avatarURL)
+            self.navigationController?.pushViewController(MobileUpSpaceViewController(route: route), animated: true)
         }
         frequentHost.addSubview(rail)
 
@@ -694,5 +646,111 @@ private final class DynamicSegmentButton: DynamicHitControl {
         label.textColor = selected ? BiliUI.pink : BiliUI.ink2
         underline.isHidden = !selected
         accessibilityTraits = selected ? [.button, .selected] : .button
+    }
+}
+
+// MARK: - 最常访问头像条（正交连续滚动）
+
+/// 最常访问头像条：48×82 头像卡、间距 21、左右边距 18，正交 `.continuous` 滚动，
+/// 与首页货架共用 `ShelfLayout`，不套 UIScrollView + UIStackView。
+private final class FrequentAvatarRailView: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
+    private let collectionView: UICollectionView
+    private var ups: [FollowingUP] = []
+    private var onSelect: ((FollowingUP) -> Void)?
+
+    init() {
+        let collectionView = UICollectionView(
+            frame: .zero,
+            collectionViewLayout: ShelfLayout.horizontalShelf(
+                itemWidth: 48,
+                itemHeight: 82,
+                spacing: 21,
+                insets: NSDirectionalEdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18)
+            )
+        )
+        self.collectionView = collectionView
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = .clear
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.showsVerticalScrollIndicator = false
+        collectionView.alwaysBounceHorizontal = false
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(FrequentAvatarCell.self, forCellWithReuseIdentifier: FrequentAvatarCell.reuseID)
+        addFilling(collectionView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(ups: [FollowingUP], onSelect: @escaping (FollowingUP) -> Void) {
+        self.ups = ups
+        self.onSelect = onSelect
+        collectionView.reloadData()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        ups.count
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: FrequentAvatarCell.reuseID,
+            for: indexPath
+        ) as! FrequentAvatarCell
+        cell.configure(up: ups[indexPath.item])
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        onSelect?(ups[indexPath.item])
+    }
+}
+
+private final class FrequentAvatarCell: UICollectionViewCell {
+    static let reuseID = "FrequentAvatarCell"
+    private let avatar = RemoteImageView()
+    private var name: DynamicFrequentNameView?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        avatar.placeholderIcon = "person.crop.circle.fill"
+        avatar.backgroundColor = BiliUI.skeletonFill
+        avatar.layer.cornerRadius = 24
+        avatar.layer.cornerCurve = .continuous
+        avatar.clipsToBounds = true
+        avatar.isUserInteractionEnabled = false
+        avatar.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(avatar)
+        NSLayoutConstraint.activate([
+            avatar.topAnchor.constraint(equalTo: contentView.topAnchor),
+            avatar.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            avatar.widthAnchor.constraint(equalToConstant: 48),
+            avatar.heightAnchor.constraint(equalToConstant: 48),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(up: FollowingUP) {
+        avatar.setImage(url: up.avatarURL)
+        name?.removeFromSuperview()
+        let label = DynamicFrequentNameView(text: up.name)
+        label.isUserInteractionEnabled = false
+        contentView.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 6),
+            label.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+        ])
+        name = label
+        isAccessibilityElement = true
+        accessibilityLabel = up.name
+        accessibilityTraits = .button
     }
 }

@@ -733,29 +733,3 @@ extension UIView {
         return host
     }
 }
-
-// MARK: - 嵌套横向滚动
-
-extension UIView {
-    /// 向上找到最外层的滚动视图（首页列表 / 详情页滚动容器）。
-    var outermostScrollView: UIScrollView? {
-        var view: UIView? = self
-        var found: UIScrollView? = nil
-        while let current = view {
-            if let scroll = current as? UIScrollView { found = scroll }
-            view = current.superview
-        }
-        return found
-    }
-}
-
-extension UIScrollView {
-    /// 横向内容用：在外层纵向滚动里，内层横滑开始时让外层不要抢手势。
-    ///
-    /// UIScrollView 的 pan 识别器不允许换 delegate（UIKit 会抛异常），
-    /// 所以改用 `require(toFail:)`：外层等内层先失败，内层横滑一旦开始，外层就不再参与。
-    func yieldHorizontalGestureToInnerScroll() {
-        guard let outer = outermostScrollView, outer !== self else { return }
-        outer.panGestureRecognizer.require(toFail: panGestureRecognizer)
-    }
-}
