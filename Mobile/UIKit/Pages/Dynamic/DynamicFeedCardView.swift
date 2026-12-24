@@ -645,20 +645,19 @@ final class DynamicFeedCardView: UIView {
             }
         }
 
-        let forwardText = card.forwardCount > 0 ? MobileFormat.count(card.forwardCount) : "转发"
+        // 行动行只留图标：转发 / 评论不显示文字，赞保留数字。
         let forward = makeActionItem(
             symbol: "arrowshape.turn.up.right",
-            text: forwardText,
+            text: "",
             color: AppleUI.label2,
             accessibility: card.forwardCount > 0 ? "转发 \(card.forwardCount)" : "转发",
             onTap: openAction
         )
         row.addArrangedSubview(forward.control)
 
-        let commentText = MobileFormat.count(card.commentCount)
         let comment = makeActionItem(
             symbol: "bubble.left",
-            text: commentText,
+            text: "",
             color: AppleUI.label2,
             accessibility: "评论 \(card.commentCount)",
             onTap: openAction
@@ -716,10 +715,12 @@ final class DynamicFeedCardView: UIView {
         icon.isUserInteractionEnabled = false
         let label = UILabel(text: text, font: AppleUI.font(AppleUI.Typeface.body, numeric: true), color: color)
         label.isUserInteractionEnabled = false
+        // 没有文字时只留图标。
+        label.isHidden = text.isEmpty
         let stack = UIStackView(arrangedSubviews: [icon, label])
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = AppleUI.Metric.Grid.xs
+        stack.spacing = text.isEmpty ? 0 : AppleUI.Metric.Grid.xs
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         control.addFilling(stack)

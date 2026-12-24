@@ -103,7 +103,7 @@ final class UPHeaderView: UIView {
 
         if let up {
             let followControl = ActionControl(pressScale: nil, haptic: false, onTap: onFollow)
-            followControl.backgroundColor = up.isFollowed ? AppThemeUI.chip : AppThemeUI.brand
+            followControl.backgroundColor = up.isFollowed ? AppThemeUI.chip : AppleUI.Role.brand
             followControl.layer.cornerRadius = 18
             followControl.layer.cornerCurve = .continuous
             followControl.isEnabled = !isBusy
@@ -114,7 +114,7 @@ final class UPHeaderView: UIView {
             let followLabel = UILabel(
                 text: up.isFollowed ? "已关注" : "关注",
                 font: .systemFont(ofSize: 13, weight: .semibold),
-                color: up.isFollowed ? AppThemeUI.text : .white,
+                color: up.isFollowed ? AppThemeUI.text : AppleUI.Role.onBrand,
                 alignment: .center
             )
             followLabel.isUserInteractionEnabled = false

@@ -824,12 +824,19 @@ final class InfiniteFooterView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let retryButton = UIButton(type: .custom)
     private let endLabel = UILabel(text: "没有更多了", font: .systemFont(ofSize: 12), color: AppThemeUI.tertiary, alignment: .center)
+    /// 加载中的文案（nil = 不显示，只有转圈）。
+    private let loadingLabel = UILabel(text: "", font: .systemFont(ofSize: 13), color: AppThemeUI.secondary, alignment: .center)
 
     private(set) var isLoading = false
     private(set) var hasMore = true
     private(set) var failed = false
 
-    init(onLoadMore: (() -> Void)? = nil) {
+    init(
+        onLoadMore: (() -> Void)? = nil,
+        loadingText: String? = nil,
+        retryText: String = "加载失败，点击重试",
+        spinnerSize: CGFloat = 13
+    ) {
         self.onLoadMore = onLoadMore
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -837,9 +844,21 @@ final class InfiniteFooterView: UIView {
         spinner.color = AppThemeUI.secondary
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(spinner)
+        if spinnerSize > 0 {
+            spinner.transform = CGAffineTransform(scaleX: spinnerSize / 13, y: spinnerSize / 13)
+        }
 
-        retryButton.setTitle("加载失败，点击重试", for: .normal)
+        loadingLabel.text = loadingText ?? ""
+        loadingLabel.isHidden = (loadingText ?? "").isEmpty
+
+        let stack = UIStackView(arrangedSubviews: [spinner, loadingLabel])
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        retryButton.setTitle(retryText, for: .normal)
         retryButton.setTitleColor(AppThemeUI.secondary, for: .normal)
         retryButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
@@ -852,8 +871,8 @@ final class InfiniteFooterView: UIView {
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 52),
-            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             retryButton.centerXAnchor.constraint(equalTo: centerXAnchor),
             retryButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             retryButton.heightAnchor.constraint(equalToConstant: 44),

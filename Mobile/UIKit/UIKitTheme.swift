@@ -69,6 +69,33 @@ enum AppleUI {
         dark: UIColor.white.withAlphaComponent(0.12)
     )
 
+    // MARK: 设计角色色（首页 / 货架 / 列表通用）
+
+    /// 页面角色色：背景 / 次级面 / 三级面 / 三级文字 / 品牌 / 链接 / 发丝线。
+    /// 全部走 `UIColor(dynamicProvider:)` 的浅色 / 深色两套。
+    enum Role {
+        /// 背景 #FFFFFF / #0F0F0F
+        static let background = UIColor.dynamic(light: 0xFFFFFF, dark: 0x0F0F0F)
+        /// 次级面 #F2F2F2 / #1C1C1E
+        static let surface2 = UIColor.dynamic(light: 0xF2F2F2, dark: 0x1C1C1E)
+        /// 三级面 #E9E9EC / #2C2C2E
+        static let surface3 = UIColor.dynamic(light: 0xE9E9EC, dark: 0x2C2C2E)
+        /// 主文字 #0F0F0F / #FFFFFF
+        static let textPrimary = UIColor.dynamic(light: 0x0F0F0F, dark: 0xFFFFFF)
+        /// 次文字 #6B6B70 / #9A9AA0
+        static let textSecondary = UIColor.dynamic(light: 0x6B6B70, dark: 0x9A9AA0)
+        /// 三级文字 #9A9AA0 / #6E6E73
+        static let textTertiary = UIColor.dynamic(light: 0x9A9AA0, dark: 0x6E6E73)
+        /// 品牌粉 #D9002B / #FF5C7A
+        static let brand = UIColor.dynamic(light: 0xD9002B, dark: 0xFF5C7A)
+        /// 品牌底上的文字（浅色用白、深色用近黑）
+        static let onBrand = UIColor.dynamic(light: 0xFFFFFF, dark: 0x0F0F0F)
+        /// 链接蓝 #007AFF / #0A84FF
+        static let link = UIColor.dynamic(light: 0x007AFF, dark: 0x0A84FF)
+        /// 发丝线 #E3E3E6 / #2A2A2C
+        static let hairline = UIColor.dynamic(light: 0xE3E3E6, dark: 0x2A2A2C)
+    }
+
     // MARK: 圆角
 
     enum Radius {
@@ -137,6 +164,37 @@ enum AppleUI {
         font(TypeSpec(size: size, weight: weight, textStyle: textStyle, lineHeight: size * 1.25), numeric: numeric)
     }
 
+    // MARK: 语义字体（只用系统语义字阶）
+
+    /// 系统语义字体：取 `preferredFont(forTextStyle:)`，可选覆盖字重。
+    ///
+    /// 不自造字号：所有尺寸都来自系统语义字阶（随动态字体缩放）。
+    static func semanticFont(_ style: UIFont.TextStyle, weight: UIFont.Weight? = nil) -> UIFont {
+        let base = UIFont.preferredFont(forTextStyle: style)
+        guard let weight else { return base }
+        let traits: [UIFontDescriptor.TraitKey: Any] = [.weight: weight]
+        let descriptor = base.fontDescriptor.addingAttributes([.traits: traits])
+        return UIFont(descriptor: descriptor, size: 0)
+    }
+
+    /// 页面常用语义字阶。
+    enum Semantic {
+        /// hero 标题 22 Bold（.title2）
+        static let heroTitle = semanticFont(.title2, weight: .bold)
+        /// 分区标题 17 Semibold（.headline）
+        static let sectionTitle = semanticFont(.headline, weight: .semibold)
+        /// 卡片标题 15 Medium（.subheadline）
+        static let cardTitle = semanticFont(.subheadline, weight: .medium)
+        /// 链接文字 15（.subheadline）
+        static let link = semanticFont(.subheadline)
+        /// 副行 / meta 13（.footnote）
+        static let meta = semanticFont(.footnote)
+        /// 角标 11 Medium（.caption2）
+        static let badge = semanticFont(.caption2, weight: .medium)
+        /// 正文 17（.body）
+        static let body = semanticFont(.body)
+    }
+
     // MARK: 间距与网格
 
     enum Metric {
@@ -155,6 +213,17 @@ enum AppleUI {
 
         static let hitArea: CGFloat = 44
         static let cardSpacing: CGFloat = 12
+        /// 分区间距 24
+        static let sectionGapV: CGFloat = 24
+        /// 分区标题下间距 10
+        static let sectionTitleGap: CGFloat = 10
+        /// 封面圆角 12（continuous）
+        static let coverRadius: CGFloat = 12
+        /// 货架卡宽 150（16:9 → 高 84）
+        static let shelfCardW: CGFloat = 150
+        static let shelfCardH: CGFloat = 84
+        /// 分区页列表封面宽 168（16:9 → 高 94）
+        static let listCoverW: CGFloat = 168
         static let separatorInset: CGFloat = 20
         static let heroWidth: CGFloat = 353
         static let heroTextPadH: CGFloat = 16

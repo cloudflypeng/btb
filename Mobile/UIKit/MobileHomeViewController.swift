@@ -1,15 +1,18 @@
 import UIKit
 
-/// 首页（UIKit 版）：顶栏（头像 + 系统搜索条）→ hero 卡（今日热门第 1 名）
-/// → 四个分区（精选视频 / 最新视频 / 热门排行榜 / 关注更新）。
+/// 首页（UIKit 版）：顶栏（头像 + 搜索）→ hero 轮播（全宽出血）
+/// → 三个分区（推荐视频 / 热门视频 / 订阅更新），每个分区一个横向货架。
+///
+/// 整页是 `UICollectionView` + compositional layout：
+/// - section 0：hero 轮播（出血铺满，下面跟分页点）
+/// - section 1...3：分区标题行 + 横向货架
 final class MobileHomeViewController: UIViewController {
 
     // MARK: 依赖
 
     private let shell: MobileUIShell
     private var model: AppModel { shell.model }
-    private let sections = MobileHomeSectionsModel()
-    private let featuredWait = MobileWaitMachine()
+    private let shelves = MobileHomeShelfModel()
 
     init(shell: MobileUIShell) {
         self.shell = shell
@@ -26,35 +29,27 @@ final class MobileHomeViewController: UIViewController {
     private let searchContainer = UIView()
     private let searchBar = UISearchBar()
 
-    private let scrollView = UIScrollView()
+    private var collectionView: UICollectionView!
     private let refreshControl = UIRefreshControl()
-    private let contentStack = UIStackView()
-    private let heroContainer = UIView()
-
-    private let featuredBlock = HomeSectionBlockView(section: .featured)
-    private let latestBlock = HomeSectionBlockView(section: .latest)
-    private let rankingBlock = HomeSectionBlockView(section: .ranking)
-    private let followBlock = HomeSectionBlockView(section: .follow)
 
     // MARK: 状态
 
     private var requestedLoad = false
     private var currentAvatarURL: URL?
+    private var lastLayoutWidth: CGFloat = 0
+    /// 返回首页时恢复滚动位置。
+    private var savedOffset: CGPoint?
+    private var needsOffsetRestore = false
     private var heroSignature = "\u{0}"
-    private var waitTrackers: [String: WaitTracker] = [:]
-
-    private struct WaitTracker {
-        var key: MobileWaitKey?
-        var phase: MobileWaitPhase = .idle
-    }
+    private var shelfSignatures: [String] = []
 
     // MARK: 生命周期
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = AppleUI.bg
+        view.backgroundColor = AppleUI.Role.background
         buildTopBar()
-        buildScroll()
+        buildCollection()
         armModel()
         applyModel()
     }
@@ -62,6 +57,27 @@ final class MobileHomeViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        if savedOffset != nil {
+            needsOffsetRestore = true
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        savedOffset = collectionView.contentOffset
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = view.bounds.width
+        if abs(width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = width
+            collectionView.setCollectionViewLayout(makeLayout(), animated: false)
+        }
+        if needsOffsetRestore, let offset = savedOffset, collectionView.contentSize.height > offset.y {
+            collectionView.setContentOffset(offset, animated: false)
+            needsOffsetRestore = false
+        }
     }
 
     // MARK: 构建
@@ -87,15 +103,14 @@ final class MobileHomeViewController: UIViewController {
         avatarControl.addSubview(avatarHost)
 
         searchContainer.translatesAutoresizingMaskIntoConstraints = false
-        searchContainer.backgroundColor = AppleUI.cardInset
+        searchContainer.backgroundColor = AppleUI.Role.surface2
         searchContainer.layer.cornerRadius = AppleUI.Radius.searchBar
         searchContainer.layer.cornerCurve = .continuous
         searchContainer.clipsToBounds = true
         searchContainer.isAccessibilityElement = true
         searchContainer.accessibilityLabel = "搜索"
         searchContainer.accessibilityTraits = .button
-        let tap = UITapGestureRecognizer(target: self, action: #selector(openSearch))
-        searchContainer.addGestureRecognizer(tap)
+        searchContainer.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openSearch)))
         topBar.addSubview(searchContainer)
 
         searchBar.translatesAutoresizingMaskIntoConstraints = false
@@ -103,24 +118,22 @@ final class MobileHomeViewController: UIViewController {
         searchBar.placeholder = "搜索视频、番剧或up主"
         searchBar.searchTextField.backgroundColor = .clear
         searchBar.searchTextField.borderStyle = .none
-        searchBar.searchTextField.textColor = .label
-        searchBar.searchTextField.leftView?.tintColor = .secondaryLabel
+        searchBar.searchTextField.textColor = AppleUI.Role.textPrimary
+        searchBar.searchTextField.leftView?.tintColor = AppleUI.Role.textSecondary
         searchBar.isUserInteractionEnabled = false
         searchBar.backgroundImage = UIImage()
-        searchBar.setPositionAdjustment(UIOffset(horizontal: -12, vertical: 0), for: .search)
-        searchBar.searchTextPositionAdjustment = UIOffset(horizontal: 6, vertical: 0)
         searchContainer.addSubview(searchBar)
 
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 46),
+            topBar.heightAnchor.constraint(equalToConstant: 52),
 
             avatarControl.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: AppleUI.Metric.pageMargin),
             avatarControl.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            avatarControl.widthAnchor.constraint(equalToConstant: 44),
-            avatarControl.heightAnchor.constraint(equalToConstant: 44),
+            avatarControl.widthAnchor.constraint(equalToConstant: AppleUI.Metric.hitArea),
+            avatarControl.heightAnchor.constraint(equalToConstant: AppleUI.Metric.hitArea),
 
             avatarHost.centerXAnchor.constraint(equalTo: avatarControl.centerXAnchor),
             avatarHost.centerYAnchor.constraint(equalTo: avatarControl.centerYAnchor),
@@ -134,63 +147,87 @@ final class MobileHomeViewController: UIViewController {
 
             searchBar.leadingAnchor.constraint(equalTo: searchContainer.leadingAnchor),
             searchBar.trailingAnchor.constraint(equalTo: searchContainer.trailingAnchor),
-            searchBar.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
-            searchBar.heightAnchor.constraint(equalToConstant: 36),
+            searchBar.topAnchor.constraint(equalTo: searchContainer.topAnchor),
+            searchBar.bottomAnchor.constraint(equalTo: searchContainer.bottomAnchor),
         ])
     }
 
-    private func buildScroll() {
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.showsHorizontalScrollIndicator = false
-        scrollView.alwaysBounceVertical = true
-        scrollView.backgroundColor = .clear
-        view.addSubview(scrollView)
+    private func buildCollection() {
+        lastLayoutWidth = view.bounds.width
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = AppleUI.Role.background
+        collectionView.alwaysBounceVertical = true
+        collectionView.showsVerticalScrollIndicator = false
+        collectionView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: AppleUI.Metric.contentBottomInset, right: 0)
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(HeroCarouselCell.self, forCellWithReuseIdentifier: HeroCarouselCell.reuseID)
+        collectionView.register(ShelfHeaderCell.self, forCellWithReuseIdentifier: ShelfHeaderCell.reuseID)
+        collectionView.register(ShelfCollectionCell.self, forCellWithReuseIdentifier: ShelfCollectionCell.reuseID)
+        view.addSubview(collectionView)
 
-        refreshControl.tintColor = AppleUI.accent
+        refreshControl.tintColor = AppleUI.Role.brand
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
-        scrollView.refreshControl = refreshControl
-
-        contentStack.axis = .vertical
-        contentStack.alignment = .leading
-        contentStack.spacing = AppleUI.Metric.blockGap
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(contentStack)
-
-        heroContainer.translatesAutoresizingMaskIntoConstraints = false
-        heroContainer.isHidden = true
-        heroContainer.clipsToBounds = false
-
-        contentStack.addArrangedSubview(heroContainer)
-        contentStack.addArrangedSubview(featuredBlock)
-        contentStack.addArrangedSubview(latestBlock)
-        contentStack.addArrangedSubview(rankingBlock)
-        contentStack.addArrangedSubview(followBlock)
-
-        let blocks: [UIView] = [heroContainer, featuredBlock, latestBlock, rankingBlock, followBlock]
-        for block in blocks {
-            NSLayoutConstraint.activate([
-                block.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
-                block.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            ])
-        }
+        collectionView.refreshControl = refreshControl
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -AppleUI.Metric.contentBottomInset),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -AppleUI.Metric.pageMargin * 2),
+            collectionView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
 
-        featuredBlock.onOpen = { [weak self] in self?.openSection(.featured) }
-        latestBlock.onOpen = { [weak self] in self?.openSection(.latest) }
-        rankingBlock.onOpen = { [weak self] in self?.openSection(.ranking) }
-        followBlock.onOpen = { [weak self] in self?.openSection(.follow) }
+    /// 首页布局：section 0 = hero 轮播，section 1...3 = 标题行 + 横向货架。
+    private func makeLayout() -> UICollectionViewCompositionalLayout {
+        let heroHeight = view.bounds.width * 9.0 / 16.0 + 14
+        let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
+            guard let self else { return nil }
+            if sectionIndex == 0 {
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1),
+                    heightDimension: .absolute(heroHeight)
+                ))
+                let group = NSCollectionLayoutGroup.horizontal(
+                    layoutSize: NSCollectionLayoutSize(
+                        widthDimension: .fractionalWidth(1),
+                        heightDimension: .absolute(heroHeight)
+                    ),
+                    subitems: [item]
+                )
+                return NSCollectionLayoutSection(group: group)
+            }
+            guard let section = MobileHomeSection.allCases[safe: sectionIndex - 1] else { return nil }
+            let style = section.shelfStyle
+            let header = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1),
+                heightDimension: .absolute(AppleUI.Metric.hitArea)
+            ))
+            let body = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1),
+                heightDimension: .absolute(style.cardHeight)
+            ))
+            let group = NSCollectionLayoutGroup.vertical(
+                layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1),
+                    heightDimension: .absolute(AppleUI.Metric.hitArea + AppleUI.Metric.sectionTitleGap + style.cardHeight)
+                ),
+                subitems: [header, body]
+            )
+            group.interItemSpacing = .fixed(AppleUI.Metric.sectionTitleGap)
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            // 货架自己的 layout 已经有 20 的左右边距，这里不再重复加。
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                top: AppleUI.Metric.sectionGapV,
+                leading: 0,
+                bottom: 0,
+                trailing: 0
+            )
+            return layoutSection
+        }
+        return layout
     }
 
     // MARK: 交互
@@ -203,28 +240,34 @@ final class MobileHomeViewController: UIViewController {
     @objc private func handleRefresh() {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.sections.refresh(model: self.model)
+            await self.shelves.refresh(model: self.model)
             MobileHaptics.refreshComplete()
             self.refreshControl.endRefreshing()
         }
     }
 
+    private func openVideo(_ video: VideoItem) {
+        model.prefetchPlayback(video)
+        shell.presentPlayer(video)
+    }
+
+    /// 「查看全部 ›」：进入分区二级页。
     private func openSection(_ section: MobileHomeSection) {
         guard let navigationController else { return }
-        let entries: [MobileHomeEntry]
-        switch section {
-        case .featured: entries = Array(model.videos.prefix(8)).map { MobileHomeEntry(video: $0) }
-        case .latest: entries = sections.latest
-        case .ranking: entries = sections.ranking
-        case .follow: entries = sections.follow
-        }
+        let entries = entries(for: section)
         let list = MobileHomeSectionListViewController(section: section, entries: entries, shell: shell)
         navigationController.pushViewController(list, animated: true)
     }
 
-    private func openVideo(_ video: VideoItem) {
-        model.prefetchPlayback(video)
-        shell.presentPlayer(video)
+    /// hero 的「更多」：进 UP 主空间。
+    private func openUPSpace(_ entry: MobileHomeEntry) {
+        guard let navigationController, let mid = entry.video.ownerMid else { return }
+        let route = MobileUPRoute(
+            mid: mid,
+            name: entry.video.ownerName,
+            avatarURL: entry.video.ownerFaceURL
+        )
+        navigationController.pushViewController(MobileUpSpaceViewController(route: route), animated: true)
     }
 
     // MARK: 观察
@@ -238,101 +281,31 @@ final class MobileHomeViewController: UIViewController {
             _ = self.model.errorMessage
             _ = self.model.hasAccount
             _ = self.model.activeAccount?.avatarURL
-            _ = self.sections.latest
-            _ = self.sections.ranking
-            _ = self.sections.follow
-            _ = self.sections.heroAttention
-            _ = self.sections.latestPending
-            _ = self.sections.latestFailed
-            _ = self.sections.rankingPending
-            _ = self.sections.rankingFailed
-            _ = self.sections.followPending
-            _ = self.sections.followFailed
-            _ = self.sections.latestWait.phase
-            _ = self.sections.rankingWait.phase
-            _ = self.sections.followWait.phase
-            _ = self.featuredWait.phase
+            _ = self.shelves.hero
+            _ = self.shelves.recommend
+            _ = self.shelves.hot
+            _ = self.shelves.follow
+            _ = self.shelves.hotPending
+            _ = self.shelves.hotFailed
+            _ = self.shelves.followPending
+            _ = self.shelves.followFailed
         }, onChange: { [weak self] in
             self?.armModel()
             self?.applyModel()
         })
     }
 
-    private func syncWait(_ name: String, machine: MobileWaitMachine, pending: Bool, failed: Bool) {
-        let key = MobileWaitKey(pending: pending, failed: failed)
-        var tracker = waitTrackers[name] ?? WaitTracker()
-        if tracker.key != key {
-            tracker.key = key
-            machine.update(pending: pending, failed: failed)
-        }
-        let phase = machine.phase
-        if tracker.phase != phase {
-            if phase == .failed {
-                MobileHaptics.error()
-            }
-            tracker.phase = phase
-        }
-        waitTrackers[name] = tracker
-    }
-
     private func applyModel() {
-        // 1. 等待状态机
-        let featuredPending = model.isLoading
-        let featuredFailed = model.errorMessage != nil
-        syncWait("featured", machine: featuredWait, pending: featuredPending, failed: featuredFailed)
-
-        syncWait("latest", machine: sections.latestWait,
-                 pending: sections.latestPending, failed: sections.latestFailed)
-
-        syncWait("ranking", machine: sections.rankingWait,
-                 pending: sections.rankingPending, failed: sections.rankingFailed)
-
-        let followPending = model.hasAccount ? sections.followPending : false
-        let followFailed = model.hasAccount ? sections.followFailed : false
-        syncWait("follow", machine: sections.followWait, pending: followPending, failed: followFailed)
-
-        // 2. 顶栏头像
         applyAvatar(url: model.activeAccount?.avatarURL)
-
-        // 3. Hero
         applyHero()
+        applyShelves()
 
-        // 4. 四个分区
-        let featuredEntries = Array(model.videos.prefix(8)).map { MobileHomeEntry(video: $0) }
-        applySection(featuredBlock, phase: featuredWait.phase, entries: featuredEntries,
-                     hasContent: !featuredEntries.isEmpty,
-                     retry: { [weak self] in
-                         guard let self else { return }
-                         Task { await self.model.loadHome() }
-                     })
-
-        applySection(latestBlock, phase: sections.latestWait.phase, entries: sections.latest,
-                     hasContent: !sections.latest.isEmpty,
-                     retry: { [weak self] in
-                         guard let self else { return }
-                         Task { await self.sections.loadLatest(model: self.model) }
-                     })
-
-        applySection(rankingBlock, phase: sections.rankingWait.phase, entries: sections.ranking,
-                     hasContent: !sections.ranking.isEmpty,
-                     retry: { [weak self] in
-                         guard let self else { return }
-                         Task { await self.sections.loadRanking(model: self.model) }
-                     })
-
-        applySection(followBlock, phase: sections.followWait.phase, entries: sections.follow,
-                     hasContent: true,
-                     retry: { [weak self] in
-                         guard let self else { return }
-                         Task { await self.sections.loadFollow(model: self.model) }
-                     })
-
-        // 5. 核心就绪后拉分区（只触发一次）。
+        // 核心就绪后拉一次分区。
         if model.coreState == .ready, !requestedLoad {
             requestedLoad = true
             Task { [weak self] in
                 guard let self else { return }
-                await self.sections.loadAll(model: self.model)
+                await self.shelves.loadAll(model: self.model)
             }
         }
     }
@@ -352,7 +325,7 @@ final class MobileHomeViewController: UIViewController {
         } else {
             let circle = UIView()
             circle.translatesAutoresizingMaskIntoConstraints = false
-            circle.backgroundColor = AppleUI.cardInset
+            circle.backgroundColor = AppleUI.Role.surface2
             circle.layer.cornerRadius = 17
             circle.isUserInteractionEnabled = false
             let icon = UIImageView(image: UIImage(
@@ -360,7 +333,7 @@ final class MobileHomeViewController: UIViewController {
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
             ))
             icon.translatesAutoresizingMaskIntoConstraints = false
-            icon.tintColor = AppleUI.label3
+            icon.tintColor = AppleUI.Role.textTertiary
             icon.contentMode = .center
             circle.addSubview(icon)
             avatarHost.addSubview(circle)
@@ -376,151 +349,113 @@ final class MobileHomeViewController: UIViewController {
         }
     }
 
+    /// hero 轮播内容：特别关注投稿，没有就回落一条普通推荐（绝不留空）。
+    private func heroEntries() -> [MobileHomeEntry] {
+        if !shelves.hero.isEmpty { return shelves.hero }
+        let fallback = shelves.recommend.first ?? model.videos.first.map { MobileHomeEntry(video: $0) }
+        return fallback.map { [$0] } ?? []
+    }
+
     private func applyHero() {
-        // hero：优先「特别关注」的更新，没有特别关注（或未登录）时回落到一条普通推荐。
-        let hero = sections.heroAttention.first ?? sections.ranking.first
-        let signature: String
-        if let hero {
-            signature = "\(hero.id)|\(hero.video.title)|\(hero.subtitle)|\(hero.video.durationText)|\(hero.video.coverURL?.absoluteString ?? "")"
-        } else {
-            signature = ""
-        }
+        let entries = heroEntries()
+        let signature = entries.map { "\($0.id)#\($0.video.title)" }.joined(separator: ",")
         guard signature != heroSignature else { return }
         heroSignature = signature
-        heroContainer.subviews.forEach { $0.removeFromSuperview() }
-        if let hero {
-            let card = HomeHeroCardView(entry: hero) { [weak self] in
-                self?.openVideo(hero.video)
-            }
-            heroContainer.addFilling(card)
-            heroContainer.isHidden = false
-        } else {
-            heroContainer.isHidden = true
+        collectionView.reloadSections(IndexSet(integer: 0))
+    }
+
+    private func entries(for section: MobileHomeSection) -> [MobileHomeEntry] {
+        switch section {
+        case .recommend: return shelves.recommend
+        case .hot: return shelves.hot
+        case .follow: return shelves.follow
         }
     }
 
-    private func applySection(
-        _ block: HomeSectionBlockView,
-        phase: MobileWaitPhase,
-        entries: [MobileHomeEntry],
-        hasContent: Bool,
-        retry: @escaping () -> Void
-    ) {
-        let isFollow = block.section == .follow
-        let hasAccount = model.hasAccount
-        let entriesKey = entries.map { "\($0.id)#\($0.viewText)#\($0.rank ?? 0)" }.joined(separator: ",")
-        let phaseKey: String
-        switch phase {
-        case .idle: phaseKey = "idle"
-        case .waiting: phaseKey = "waiting"
-        case .skeleton: phaseKey = "skeleton"
-        case .failed: phaseKey = "failed"
+    private func applyShelves() {
+        var signatures: [String] = []
+        for (index, section) in MobileHomeSection.allCases.enumerated() {
+            let entries = entries(for: section)
+            let loginPrompt = section == .follow && !model.hasAccount
+            let signature = "\(section.rawValue)|\(loginPrompt)|\(entries.map(\.id).joined(separator: ","))"
+            signatures.append(signature)
+            if index < shelfSignatures.count, shelfSignatures[index] == signature { continue }
+            collectionView.reloadSections(IndexSet(integer: index + 1))
         }
-        let signature = "\(phaseKey)|\(hasContent)|\(isFollow ? hasAccount : true)|\(entriesKey)"
-        guard signature != block.bodySignature else { return }
-        block.bodySignature = signature
-
-        let body: UIView
-        switch phase {
-        case .failed:
-            if hasContent {
-                let stack = UIStackView()
-                stack.axis = .vertical
-                stack.spacing = 0
-                stack.alignment = .fill
-                stack.addArrangedSubview(FailureBannerView(onRetry: retry))
-                stack.addArrangedSubview(makeSectionContent(section: block.section, entries: entries, hasAccount: hasAccount))
-                body = stack
-            } else {
-                let container = UIView()
-                container.translatesAutoresizingMaskIntoConstraints = false
-                container.heightAnchor.constraint(equalToConstant: 120).isActive = true
-                let state = FailureStateView(onRetry: retry)
-                container.addFilling(state)
-                body = container
-            }
-        case .skeleton:
-            body = HomeRailSkeletonView()
-        case .waiting:
-            let spacer = UIView()
-            spacer.translatesAutoresizingMaskIntoConstraints = false
-            spacer.heightAnchor.constraint(equalToConstant: 40).isActive = true
-            body = spacer
-        case .idle:
-            body = makeSectionContent(section: block.section, entries: entries, hasAccount: hasAccount)
-        }
-        block.setBody(body)
-    }
-
-    private func makeSectionContent(section: MobileHomeSection, entries: [MobileHomeEntry], hasAccount: Bool) -> UIView {
-        if section == .follow, !hasAccount {
-            let prompt = HomeLoginPromptCardView { [weak self] in
-                self?.model.presentLogin()
-            }
-            return HomeRailScrollView(items: [prompt])
-        }
-        if entries.isEmpty {
-            return HomeEmptyRowView()
-        }
-        let cards = entries.map { entry in
-            HomeRailCardView(entry: entry) { [weak self] in
-                self?.openVideo(entry.video)
-            }
-        }
-        return HomeRailScrollView(items: cards)
+        shelfSignatures = signatures
     }
 }
 
-// MARK: - 分区模块
+// MARK: - 数据源
 
-/// 一个分区：标题行（高 44）+ 20 间距 + 内容区（由控制器按等待状态替换）。
-final class HomeSectionBlockView: UIView {
-    let section: MobileHomeSection
-    var onOpen: (() -> Void)?
-    private let header: HomeSectionHeaderView
-    private let bodyHost = UIView()
-    private var bodyView: UIView?
-    var bodySignature = "\u{0}"
-
-    init(section: MobileHomeSection) {
-        self.section = section
-        self.header = HomeSectionHeaderView(title: section.title) {}
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        clipsToBounds = false
-
-        header.onTap { [weak self] in self?.onOpen?() }
-        addSubview(header)
-
-        bodyHost.translatesAutoresizingMaskIntoConstraints = false
-        bodyHost.clipsToBounds = false
-        addSubview(bodyHost)
-
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: AppleUI.Metric.sectionTitleH),
-
-            bodyHost.topAnchor.constraint(equalTo: header.bottomAnchor, constant: AppleUI.Metric.sectionGap),
-            bodyHost.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bodyHost.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bodyHost.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+extension MobileHomeViewController: UICollectionViewDataSource, UICollectionViewDelegate {
+    func numberOfSections(in collectionView: UICollectionView) -> Int {
+        1 + MobileHomeSection.allCases.count
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        section == 0 ? 1 : 2
+    }
 
-    func setBody(_ view: UIView) {
-        bodyView?.removeFromSuperview()
-        bodyView = view
-        view.translatesAutoresizingMaskIntoConstraints = false
-        bodyHost.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: bodyHost.topAnchor),
-            view.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor),
-        ])
+    func collectionView(
+        _ collectionView: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        if indexPath.section == 0 {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: HeroCarouselCell.reuseID,
+                for: indexPath
+            ) as! HeroCarouselCell
+            let entries = heroEntries()
+            cell.carousel.configure(entries: entries)
+            cell.carousel.onPlay = { [weak self] entry in
+                self?.openVideo(entry.video)
+            }
+            cell.carousel.onMore = { [weak self] entry in
+                self?.openUPSpace(entry)
+            }
+            return cell
+        }
+
+        guard let section = MobileHomeSection.allCases[safe: indexPath.section - 1] else {
+            return collectionView.dequeueReusableCell(withReuseIdentifier: ShelfHeaderCell.reuseID, for: indexPath)
+        }
+        if indexPath.item == 0 {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: ShelfHeaderCell.reuseID,
+                for: indexPath
+            ) as! ShelfHeaderCell
+            cell.configure(title: section.title) { [weak self] in
+                self?.openSection(section)
+            }
+            return cell
+        }
+
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ShelfCollectionCell.reuseID,
+            for: indexPath
+        ) as! ShelfCollectionCell
+        let loginPrompt = section == .follow && !model.hasAccount
+        cell.shelf.configure(
+            entries: entries(for: section),
+            style: section.shelfStyle,
+            showsLoginPrompt: loginPrompt
+        )
+        cell.shelf.onSelect = { [weak self] entry in
+            self?.openVideo(entry.video)
+        }
+        cell.shelf.onLogin = { [weak self] in
+            self?.model.presentLogin()
+        }
+        return cell
+    }
+}
+
+// MARK: - 小工具
+
+extension Array {
+    /// 安全下标。
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

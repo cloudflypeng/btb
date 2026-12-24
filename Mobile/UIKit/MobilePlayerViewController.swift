@@ -690,7 +690,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
 
         let follow = UIControl()
         follow.translatesAutoresizingMaskIntoConstraints = false
-        follow.backgroundColor = followed ? .clear : AppleUI.accent
+        follow.backgroundColor = followed ? .clear : AppleUI.Role.brand
         follow.layer.cornerRadius = 12
         if followed {
             follow.layer.borderWidth = 1
@@ -704,12 +704,12 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
         followStack.translatesAutoresizingMaskIntoConstraints = false
         if !followed {
             let plus = UIImageView(image: UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
-            plus.tintColor = .white
+            plus.tintColor = followed ? AppleUI.label2 : AppleUI.Role.onBrand
             followStack.addArrangedSubview(plus)
         }
         let followLabel = UILabel(text: followed ? "已关注" : "关注",
                                   font: AppleUI.font(AppleUI.Typeface.body),
-                                  color: followed ? AppleUI.label2 : .white)
+                                  color: followed ? AppleUI.label2 : AppleUI.Role.onBrand)
         followStack.addArrangedSubview(followLabel)
         follow.addSubview(followStack)
         NSLayoutConstraint.activate([

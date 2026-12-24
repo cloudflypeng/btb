@@ -24,8 +24,8 @@ final class LiveRoomInfoBarView: UIView {
         followButton = LiveTextButton(
             title: "关注",
             font: .systemFont(ofSize: 11.5, weight: .semibold),
-            titleColor: .white,
-            background: AppThemeUI.brand,
+            titleColor: AppleUI.Role.onBrand,
+            background: AppleUI.Role.brand,
             visualHeight: 28,
             horizontalPadding: 14,
             accessibilityLabel: "关注"
@@ -156,8 +156,8 @@ final class LiveRoomInfoBarView: UIView {
 
         followButton.update(
             title: isFollowing ? "已关注" : "关注",
-            titleColor: isFollowing ? AppThemeUI.text : .white,
-            background: isFollowing ? AppThemeUI.chip : AppThemeUI.brand
+            titleColor: isFollowing ? AppThemeUI.text : AppleUI.Role.onBrand,
+            background: isFollowing ? AppThemeUI.chip : AppleUI.Role.brand
         )
     }
 }

@@ -4,24 +4,35 @@ import UIKit
 
 // MARK: - 分区定义
 
-/// 首页的四个分区（设计规格 §9.2）。
+/// 首页的三个分区（设计规格 §9.2 重做版）。
 ///
-/// 顺序即页面顺序：精选视频 → 最新视频 → 热门排行榜 → 关注更新。
+/// 顺序即页面顺序：推荐视频 → 热门视频 → 订阅更新。
 enum MobileHomeSection: String, CaseIterable, Identifiable, Hashable {
-    case featured
-    case latest
-    case ranking
+    case recommend
+    case hot
     case follow
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .featured: return "精选视频"
-        case .latest: return "最新视频"
-        case .ranking: return "热门排行榜"
-        case .follow: return "关注更新"
+        case .recommend: return "推荐视频"
+        case .hot: return "热门视频"
+        case .follow: return "订阅更新"
         }
+    }
+
+    /// 货架卡的形态：热门视频带序号徽章 + 「UP 名 · 播放量」。
+    var shelfStyle: ShelfStyle {
+        switch self {
+        case .recommend, .follow: return .standard
+        case .hot: return .ranked
+        }
+    }
+
+    /// 分区页列表行是否带播放量。
+    var listShowsViewCount: Bool {
+        self == .hot
     }
 }
 
@@ -54,120 +65,84 @@ struct MobileHomeEntry: Identifiable, Hashable {
     }
 }
 
-// MARK: - 数据加载
+// MARK: - 首页货架数据
 
-/// 首页各分区的数据与等待状态。
+/// 首页三个分区的内容与等待状态。
 ///
-/// 每个分区一份独立的请求 + 一份独立的三段式等待状态机（`MobileWaitMachine`）：
-/// 某个分区失败只会让那个分区显示失败态，不会把整页拖下去，也不会清空别的分区的内容。
+/// 每个分区一份独立请求，某个分区失败不会把整页拖下去。
 @MainActor
 @Observable
-final class MobileHomeSectionsModel {
+final class MobileHomeShelfModel {
     // MARK: 内容
 
-    /// 「最新视频」：推荐流的最新一档（第二页）。
-    var latest: [MobileHomeEntry] = []
-    /// 「热门排行榜」：榜单前 10（同时供 hero 卡用）。
-    var ranking: [MobileHomeEntry] = []
-    /// 「关注更新」：关注的 UP 主更新的视频。
+    /// hero 轮播：特别关注 UP 主的新投稿（未登录 / 没有特别关注时为空 → 回落普通推荐）。
+    var hero: [MobileHomeEntry] = []
+    /// 推荐视频（推荐流第一页）。
+    var recommend: [MobileHomeEntry] = []
+    /// 热门视频（`video.hot` 综合热门，按播放量降序）。
+    var hot: [MobileHomeEntry] = []
+    /// 订阅更新（关注动态里的视频投稿）。
     var follow: [MobileHomeEntry] = []
-    /// hero 轮播：特别关注 UP 主的新投稿（未登录或没有特别关注时为空，页面回落到普通推荐）。
-    var heroAttention: [MobileHomeEntry] = []
 
     // MARK: 等待状态
 
-    var latestPending = false
-    var latestFailed = false
-    var rankingPending = false
-    var rankingFailed = false
+    var hotPending = false
+    var hotFailed = false
     var followPending = false
     var followFailed = false
 
-    let latestWait = MobileWaitMachine()
-    let rankingWait = MobileWaitMachine()
-    let followWait = MobileWaitMachine()
-
-    /// 首页是否已经拉过一次「最新视频」（避免每次进首页都翻页）。
-    private var didLoadLatest = false
-    /// 三个分区是否已经拉过一次（首页来回切时不重复请求）。
     private var didLoadAll = false
 
     // MARK: 加载
 
-    /// 首页出现时把三个独立分区拉起来（精选视频直接读推荐流 `model.videos`）。
+    /// 三个分区 + hero 一起拉起来（只触发一次）。
     func loadAll(model: AppModel) async {
         guard !didLoadAll else { return }
-        // 内核还没起来时请求必然失败：等核心就绪后再拉。
         guard model.coreState == .ready else { return }
         didLoadAll = true
-        await loadRanking(model: model)
-        await loadLatest(model: model)
+        await loadHero(model: model)
+        await loadHot(model: model)
         await loadFollow(model: model)
-        await loadHeroAttention(model: model)
+        applyRecommend(model: model)
     }
 
-    /// hero 用：特别关注（tag -10）的 UP 主最新投稿。
-    ///
-    /// 未登录或没有特别关注时为空，hero 回落成一条普通推荐视频。
-    func loadHeroAttention(model: AppModel) async {
+    /// 推荐视频直接读推荐流第一页。
+    func applyRecommend(model: AppModel) {
+        recommend = Array(model.videos.prefix(10)).map { MobileHomeEntry(video: $0) }
+        if hero.isEmpty {
+            hero = Array(recommend.prefix(1))
+        }
+    }
+
+    /// hero：特别关注（tag -10）的 UP 主最新投稿；没有就回落到一条普通推荐。
+    func loadHero(model: AppModel) async {
         guard model.coreState == .ready, model.hasAccount else {
-            heroAttention = []
+            hero = Array(recommend.prefix(1))
             return
         }
         do {
-            heroAttention = try await model.fetchAttentionUpdates()
+            let items = try await model.fetchHomeAttentionUpdates()
+            hero = items.isEmpty ? Array(recommend.prefix(1)) : items
         } catch {
-            heroAttention = []
+            hero = Array(recommend.prefix(1))
         }
     }
 
-    /// 热门榜：`video.rank`。榜单同时是 hero 卡的来源。
-    func loadRanking(model: AppModel) async {
+    /// 热门视频：`video.hot` 第一页，按播放量降序，前 3 名带序号。
+    func loadHot(model: AppModel) async {
         guard model.coreState == .ready else { return }
-        rankingPending = true
-        rankingFailed = false
+        hotPending = true
+        hotFailed = false
+        defer { hotPending = false }
         do {
-            let items = try await model.fetchHomeRanking()
-            ranking = items.prefix(10).enumerated().map { index, video in
-                MobileHomeEntry(video: video, rank: index + 1)
-            }
+            let items = try await model.fetchHomeHotPage(page: 1)
+            hot = Self.ranked(items)
         } catch {
-            // 榜单拿不到时 hero 整块不显示，页面照常往下走。
-            rankingFailed = true
+            hotFailed = true
         }
-        rankingPending = false
     }
 
-    /// 最新视频：推荐流的最新一档（第二页 `video.recommend`）。
-    func loadLatest(model: AppModel) async {
-        guard model.coreState == .ready else { return }
-        latestPending = true
-        latestFailed = false
-
-        // 等推荐流第一页先落地，否则翻页请求会被 `loadHomeMore` 直接挡掉。
-        let deadline = Date().addingTimeInterval(MobileWaitState.timeout)
-        while model.isLoading, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-
-        let start = model.videos.count
-        await model.loadHomeMore()
-        let appended = Array(model.videos.dropFirst(start))
-        if appended.isEmpty {
-            // 没有第二页（缓存态 / 没有更多）：退回按发布时间取最新的一条。
-            let newest = model.videos
-                .filter { $0.publishedAt != nil }
-                .sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
-            latest = newest.prefix(8).map { MobileHomeEntry(video: $0) }
-        } else {
-            latest = appended.prefix(8).map { MobileHomeEntry(video: $0) }
-        }
-        latestFailed = model.homePager.failed
-        latestPending = false
-        didLoadLatest = true
-    }
-
-    /// 关注更新：未登录不请求（分区显示登录引导卡）；登录后拉关注的 UP 主的视频动态。
+    /// 订阅更新：关注动态里的视频投稿（未登录不请求，页面显示登录引导卡）。
     func loadFollow(model: AppModel) async {
         guard model.coreState == .ready else { return }
         guard model.hasAccount else {
@@ -178,50 +153,55 @@ final class MobileHomeSectionsModel {
         }
         followPending = true
         followFailed = false
+        defer { followPending = false }
         do {
-            let items = try await model.fetchHomeFollowUpdates()
-            follow = items.prefix(10).map { MobileHomeEntry(video: $0.video, viewText: $0.playText) }
+            let page = try await model.fetchHomeFollowPage(offset: nil)
+            follow = page.items.prefix(10).map { MobileHomeEntry(video: $0.video, viewText: $0.playText) }
         } catch {
             followFailed = true
         }
-        followPending = false
     }
 
-    /// 下拉刷新：推荐流 + 榜单 + 最新 + 关注一起重拉。
+    /// 下拉刷新。
     func refresh(model: AppModel) async {
-        didLoadLatest = false
+        didLoadAll = false
         await model.refreshHome()
-        await loadRanking(model: model)
-        await loadLatest(model: model)
+        applyRecommend(model: model)
+        await loadHero(model: model)
+        await loadHot(model: model)
         await loadFollow(model: model)
-        await loadHeroAttention(model: model)
     }
 
     /// 单个分区重试。
     func retry(_ section: MobileHomeSection, model: AppModel) async {
         switch section {
-        case .featured:
+        case .recommend:
             await model.loadHome()
-        case .latest:
-            await loadLatest(model: model)
-        case .ranking:
-            await loadRanking(model: model)
+            applyRecommend(model: model)
+        case .hot:
+            await loadHot(model: model)
         case .follow:
             await loadFollow(model: model)
         }
     }
+
+    /// 热门视频排序：播放量降序，并给出名次。
+    static func ranked(_ items: [VideoItem]) -> [MobileHomeEntry] {
+        let sorted = items.sorted { $0.viewCount > $1.viewCount }
+        return sorted.enumerated().map { index, video in
+            MobileHomeEntry(video: video, rank: index + 1)
+        }
+    }
 }
 
-// MARK: - AppModel 的只读拉取（首页专用，不写进 `videos`）
+// MARK: - AppModel 的只读拉取（首页 / 分区页专用）
 
 extension AppModel {
-    /// 首页「热门排行榜」用的榜单（`video.rank`）。
-    ///
-    /// 不复用 `loadRanking`：那个会把结果写进 `videos`，把推荐流顶掉。
-    func fetchHomeRanking() async throws -> [VideoItem] {
-        let value = try await core.call("video.rank", params: [
-            "rid": .number(0),
-            "type": .string("all"),
+    /// 热门视频翻页：`video.hot`（综合热门，支持 pn / ps 分页）。
+    func fetchHomeHotPage(page: Int, pageSize: Int = 20) async throws -> [VideoItem] {
+        let value = try await core.coalescedCall("video.hot", params: [
+            "pn": .number(Double(page)),
+            "ps": .number(Double(pageSize)),
         ])
         let response = try CoreCoding.decode(UpstreamResponse<HotData>.self, from: value)
         guard response.code == 0 else {
@@ -230,45 +210,34 @@ extension AppModel {
         return (response.data?.list ?? []).compactMap(VideoItem.init(hot:))
     }
 
-    /// 首页 hero：特别关注 UP 主的新投稿。
-    ///
-    /// 特别关注名单走 `user.follow_tag_members`（tag -10），再从关注动态里筛出这些 UP 主的投稿。
-    func fetchAttentionUpdates() async throws -> [MobileHomeEntry] {
-        let specials = await specialFollowMidsForBadges()
-        guard !specials.isEmpty else { return [] }
-        let value = try await core.call("dynamic.feed", params: ["type": .string("video")])
-        let response = try CoreCoding.decode(UpstreamResponse<DynamicFeedResult>.self, from: value)
+    /// 推荐流翻页：`video.recommend`（fresh_idx 分页）。
+    func fetchHomeRecommendPage(index: Int, pageSize: Int = 20) async throws -> [VideoItem] {
+        let value = try await core.coalescedCall("video.recommend", params: [
+            "ps": .number(Double(pageSize)),
+            "desktop": .bool(true),
+            "fresh_idx": .number(Double(index)),
+        ])
+        let response = try CoreCoding.decode(UpstreamResponse<RecommendData>.self, from: value)
         guard response.code == 0 else {
             throw BBCoreError.upstream(code: response.code, message: response.message ?? "未知错误")
         }
-        var result: [MobileHomeEntry] = []
-        var seen = Set<String>()
-        for item in response.data?.items ?? [] {
-            guard let card = DynamicModelParser.card(from: item),
-                  let attachment = card.attachment.video,
-                  let mid = card.author.mid,
-                  specials.contains(mid),
-                  seen.insert(attachment.bvid).inserted else { continue }
-            let video = VideoItem(
-                dynamicVideo: attachment,
-                ownerName: card.author.name,
-                ownerFaceURL: card.author.avatarURL,
-                ownerMid: mid
-            )
-            result.append(MobileHomeEntry(video: video, viewText: attachment.playText))
-            if result.count >= 8 { break }
-        }
-        return result
+        return (response.data?.item ?? []).compactMap(VideoItem.init(hot:))
     }
 
-    /// 首页「关注更新」：关注的 UP 主的视频动态（`dynamic.feed` type=video）。
-    func fetchHomeFollowUpdates() async throws -> [(video: VideoItem, playText: String)] {
-        let value = try await core.call("dynamic.feed", params: ["type": .string("video")])
+    /// 订阅更新翻页：`dynamic.feed`（type=video，带 offset 游标）。
+    ///
+    /// 关注动态接口用 `offset` 游标翻页，不是页码；返回里带下一段的 offset。
+    func fetchHomeFollowPage(offset: String?) async throws -> MobileHomeFollowPage {
+        var params: [String: JSONValue] = ["type": .string("video")]
+        if let offset, !offset.isEmpty {
+            params["offset"] = .string(offset)
+        }
+        let value = try await core.coalescedCall("dynamic.feed", params: params)
         let response = try CoreCoding.decode(UpstreamResponse<DynamicFeedResult>.self, from: value)
         guard response.code == 0 else {
             throw BBCoreError.upstream(code: response.code, message: response.message ?? "未知错误")
         }
-        var result: [(video: VideoItem, playText: String)] = []
+        var items: [(video: VideoItem, playText: String)] = []
         var seen = Set<String>()
         for item in response.data?.items ?? [] {
             guard let card = DynamicModelParser.card(from: item),
@@ -280,10 +249,121 @@ extension AppModel {
                 ownerFaceURL: card.author.avatarURL,
                 ownerMid: card.author.mid
             )
-            result.append((video, attachment.playText))
-            if result.count >= 10 { break }
+            items.append((video, attachment.playText))
+        }
+        return MobileHomeFollowPage(
+            items: items,
+            offset: response.data?.offset,
+            hasMore: response.data?.hasMore ?? !items.isEmpty
+        )
+    }
+
+    /// hero 用：特别关注 UP 主的新投稿。
+    ///
+    /// 特别关注名单走 `user.follow_tag_members`（tag -10），再从关注动态里筛出这些 UP 主的投稿。
+    func fetchHomeAttentionUpdates() async throws -> [MobileHomeEntry] {
+        let specials = await specialFollowMidsForBadges()
+        guard !specials.isEmpty else { return [] }
+        let page = try await fetchHomeFollowPage(offset: nil)
+        var result: [MobileHomeEntry] = []
+        for item in page.items {
+            guard let mid = item.video.ownerMid, specials.contains(mid) else { continue }
+            result.append(MobileHomeEntry(video: item.video, viewText: item.playText))
+            if result.count >= 8 { break }
         }
         return result
+    }
+}
+
+/// 关注动态的一页（游标翻页）。
+struct MobileHomeFollowPage {
+    let items: [(video: VideoItem, playText: String)]
+    let offset: String?
+    let hasMore: Bool
+}
+
+// MARK: - 分区页翻页器
+
+/// 分区二级页的翻页器：三个分区各自的数据源都能滚到底。
+@MainActor
+final class MobileHomeSectionPager {
+    let section: MobileHomeSection
+    private(set) var entries: [MobileHomeEntry] = []
+    private(set) var isLoading = false
+    private(set) var hasMore = true
+    private(set) var failed = false
+
+    private var hotPage = 1
+    private var recommendIndex = 0
+    private var followOffset: String?
+
+    init(section: MobileHomeSection) {
+        self.section = section
+    }
+
+    /// 首屏：用首页已经拿到的内容打底（避免再等一次网络）。
+    ///
+    /// 首页已经拉过第一页，所以对应的游标往后挪一格。
+    func seed(_ entries: [MobileHomeEntry]) {
+        guard self.entries.isEmpty, !entries.isEmpty else { return }
+        self.entries = entries
+        switch section {
+        case .recommend: recommendIndex = 1
+        case .hot: hotPage = 2
+        case .follow: break
+        }
+    }
+
+    /// 加载下一页。
+    func loadMore(model: AppModel) async {
+        guard !isLoading, hasMore, model.coreState == .ready else { return }
+        if section == .follow, !model.hasAccount {
+            hasMore = false
+            return
+        }
+        isLoading = true
+        failed = false
+        defer { isLoading = false }
+        do {
+            switch section {
+            case .recommend:
+                let items = try await model.fetchHomeRecommendPage(index: recommendIndex)
+                recommendIndex += 1
+                if items.isEmpty {
+                    hasMore = false
+                } else {
+                    append(items.map { MobileHomeEntry(video: $0) })
+                }
+            case .hot:
+                let items = try await model.fetchHomeHotPage(page: hotPage)
+                hotPage += 1
+                if items.isEmpty {
+                    hasMore = false
+                } else {
+                    append(MobileHomeShelfModel.ranked(items).map { entry in
+                        MobileHomeEntry(video: entry.video, viewText: entry.viewText, rank: nil)
+                    })
+                }
+            case .follow:
+                let page = try await model.fetchHomeFollowPage(offset: followOffset)
+                if page.items.isEmpty {
+                    hasMore = false
+                } else {
+                    append(page.items.map { MobileHomeEntry(video: $0.video, viewText: $0.playText) })
+                }
+                followOffset = page.offset
+                if page.hasMore == false { hasMore = false }
+            }
+        } catch {
+            failed = true
+        }
+    }
+
+    private func append(_ new: [MobileHomeEntry]) {
+        var seen = Set(entries.map(\.id))
+        for entry in new where seen.insert(entry.id).inserted {
+            entries.append(entry)
+        }
     }
 }
 

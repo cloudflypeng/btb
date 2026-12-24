@@ -1,7 +1,10 @@
 import UIKit
 
-/// 分区页（UIKit 版）：点首页分区标题进来。单列纵向大卡（16:9 封面 + 标题 + 副行），
-/// 原生导航栏 + 大标题。
+/// 分区二级页（UIKit 版）：点首页「查看全部 ›」进来。
+///
+/// 单列 `UICollectionView` 列表：左侧封面 168 宽 16:9 圆角 12 → 右侧标题 15 Medium 最多 2 行
+/// → 下方 UP 名 13 灰（热门视频分区再加播放量）。
+/// 滚到底自动翻页（没有「加载更多」按钮），页脚复用 `InfiniteFooterView`。
 final class MobileHomeSectionListViewController: UIViewController {
 
     private let section: MobileHomeSection
@@ -9,26 +12,23 @@ final class MobileHomeSectionListViewController: UIViewController {
     private let shell: MobileUIShell
     private var model: AppModel { shell.model }
 
-    private let loader = MobileHomeSectionsModel()
-    private let featuredWait = MobileWaitMachine()
+    private let pager: MobileHomeSectionPager
+    private var collectionView: UICollectionView!
+    private let footer = InfiniteFooterView(
+        loadingText: "正在加载更多…",
+        retryText: "加载失败，请重试",
+        spinnerSize: 16
+    )
 
-    private let scrollView = UIScrollView()
-    private let bodyHost = UIView()
-
-    private var bodySignature = "\u{0}"
-    private var waitTrackers: [String: WaitTracker] = [:]
+    private var signature = "\u{0}"
+    private var didRequestFirstPage = false
     private var lastCoreState: CoreState?
-    private var didArm = false
-
-    private struct WaitTracker {
-        var key: MobileWaitKey?
-        var phase: MobileWaitPhase = .idle
-    }
 
     init(section: MobileHomeSection, entries: [MobileHomeEntry], shell: MobileUIShell) {
         self.section = section
         self.initialEntries = entries
         self.shell = shell
+        self.pager = MobileHomeSectionPager(section: section)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -38,32 +38,11 @@ final class MobileHomeSectionListViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = AppleUI.bg
+        view.backgroundColor = AppleUI.Role.background
         navigationItem.title = section.title
         navigationItem.largeTitleDisplayMode = .always
 
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.showsHorizontalScrollIndicator = false
-        scrollView.alwaysBounceVertical = true
-        scrollView.backgroundColor = .clear
-        view.addSubview(scrollView)
-
-        bodyHost.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(bodyHost)
-
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            bodyHost.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            bodyHost.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -AppleUI.Metric.contentBottomInset),
-            bodyHost.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            bodyHost.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -AppleUI.Metric.pageMargin * 2),
-        ])
-
+        buildCollection()
         armModel()
         applyModel()
     }
@@ -73,266 +52,222 @@ final class MobileHomeSectionListViewController: UIViewController {
         navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
+    // MARK: 构建
+
+    private func buildCollection() {
+        let layout = UICollectionViewCompositionalLayout { [weak self] _, _ in
+            guard let self else { return nil }
+            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1),
+                heightDimension: .absolute(118)
+            ))
+            let group = NSCollectionLayoutGroup.vertical(
+                layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1),
+                    heightDimension: .absolute(118)
+                ),
+                subitems: [item]
+            )
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.interGroupSpacing = AppleUI.Metric.cardSpacing
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                top: 0,
+                leading: AppleUI.Metric.pageMargin,
+                bottom: AppleUI.Metric.contentBottomInset,
+                trailing: AppleUI.Metric.pageMargin
+            )
+            return layoutSection
+        }
+
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = AppleUI.Role.background
+        collectionView.alwaysBounceVertical = true
+        collectionView.showsVerticalScrollIndicator = false
+        collectionView.contentInsetAdjustmentBehavior = .automatic
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(VideoListRowCell.self, forCellWithReuseIdentifier: VideoListRowCell.reuseID)
+        collectionView.register(FooterHostCell.self, forCellWithReuseIdentifier: FooterHostCell.reuseID)
+        collectionView.register(LoginPromptHostCell.self, forCellWithReuseIdentifier: LoginPromptHostCell.reuseID)
+        view.addSubview(collectionView)
+
+        footer.onLoadMore = { [weak self] in
+            self?.loadMore()
+        }
+
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    // MARK: 观察
+
+    private func armModel() {
+        observeModel({ [weak self] in
+            guard let self else { return }
+            _ = self.model.coreState
+            _ = self.model.hasAccount
+            _ = self.model.videos
+            _ = self.pager.entries
+            _ = self.pager.isLoading
+            _ = self.pager.hasMore
+            _ = self.pager.failed
+        }, onChange: { [weak self] in
+            self?.armModel()
+            self?.applyModel()
+        })
+    }
+
+    private func applyModel() {
+        // 核心就绪后翻第一页。
+        let coreState = model.coreState
+        if coreState == .ready, lastCoreState != .ready {
+            lastCoreState = coreState
+            Task { [weak self] in
+                guard let self else { return }
+                await self.loadFirstPage()
+            }
+        } else {
+            lastCoreState = coreState
+        }
+
+        let key = "\(section.rawValue)|\(model.hasAccount)|\(pager.entries.map(\.id).joined(separator: ","))"
+        if key != signature {
+            signature = key
+            collectionView.reloadData()
+        }
+        footer.update(
+            isLoading: pager.isLoading,
+            hasMore: pager.hasMore,
+            failed: pager.failed,
+            endText: "没有更多了"
+        )
+    }
+
+    // MARK: 加载
+
+    private func loadFirstPage() async {
+        guard !didRequestFirstPage else { return }
+        didRequestFirstPage = true
+        pager.seed(initialEntries)
+        await loadMore()
+    }
+
+    private func loadMore() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.pager.loadMore(model: self.model)
+            self.applyModel()
+            self.triggerIfNeeded()
+        }
+    }
+
+    /// 内容不足一屏时继续翻页。
+    private func triggerIfNeeded() {
+        guard section != .follow || model.hasAccount else { return }
+        let offsetY = collectionView.contentOffset.y + collectionView.bounds.height
+        if offsetY > collectionView.contentSize.height - 200 {
+            footer.triggerIfNeeded()
+        }
+    }
+
     // MARK: 打开视频
 
     private func openVideo(_ video: VideoItem) {
         model.prefetchPlayback(video)
         shell.presentPlayer(video)
     }
+}
 
-    // MARK: 观察
+// MARK: - 数据源
 
-    private func armModel() {
-        guard !didArm else { return }
-        didArm = true
-        armObservation()
+extension MobileHomeSectionListViewController: UICollectionViewDataSource, UICollectionViewDelegate {
+    func numberOfSections(in collectionView: UICollectionView) -> Int { 1 }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        if self.section == .follow, !model.hasAccount { return 1 }
+        return pager.entries.count + 1
     }
 
-    private func armObservation() {
-        observeModel({ [weak self] in
-            guard let self else { return }
-            _ = self.model.coreState
-            _ = self.model.videos
-            _ = self.model.isLoading
-            _ = self.model.errorMessage
-            _ = self.model.hasAccount
-            _ = self.loader.latest
-            _ = self.loader.ranking
-            _ = self.loader.follow
-            _ = self.loader.latestPending
-            _ = self.loader.latestFailed
-            _ = self.loader.rankingPending
-            _ = self.loader.rankingFailed
-            _ = self.loader.followPending
-            _ = self.loader.followFailed
-            _ = self.loader.latestWait.phase
-            _ = self.loader.rankingWait.phase
-            _ = self.loader.followWait.phase
-            _ = self.featuredWait.phase
-        }, onChange: { [weak self] in
-            self?.armObservation()
-            self?.applyModel()
-        })
-    }
-
-    private func syncWait(_ name: String, machine: MobileWaitMachine, pending: Bool, failed: Bool) {
-        let key = MobileWaitKey(pending: pending, failed: failed)
-        var tracker = waitTrackers[name] ?? WaitTracker()
-        if tracker.key != key {
-            tracker.key = key
-            machine.update(pending: pending, failed: failed)
-        }
-        let phase = machine.phase
-        if tracker.phase != phase {
-            if phase == .failed {
-                MobileHaptics.error()
-            }
-            tracker.phase = phase
-        }
-        waitTrackers[name] = tracker
-    }
-
-    private func applyModel() {
-        // 首次核心就绪时按分区补拉一次（与 SwiftUI 的 task(id: coreState) 一致）。
-        let coreState = model.coreState
-        if coreState == .ready, lastCoreState != .ready {
-            lastCoreState = coreState
-            Task { [weak self] in
-                guard let self else { return }
-                await self.loadIfNeeded()
-            }
-        } else {
-            lastCoreState = coreState
-        }
-
-        let pending: Bool
-        let failed: Bool
-        let entries: [MobileHomeEntry]
-        let hasContent: Bool
-        let machine: MobileWaitMachine
-        let retry: () -> Void
-        let hasAccount = model.hasAccount
-
-        switch section {
-        case .featured:
-            entries = Array(model.videos.prefix(30)).map { MobileHomeEntry(video: $0) }
-            pending = model.isLoading
-            failed = model.errorMessage != nil
-            machine = featuredWait
-            hasContent = !entries.isEmpty
-            retry = { [weak self] in
-                guard let self else { return }
-                Task { await self.model.loadHome() }
-            }
-        case .latest:
-            entries = loader.latest.isEmpty ? initialEntries : loader.latest
-            pending = loader.latestPending
-            failed = loader.latestFailed
-            machine = loader.latestWait
-            hasContent = !entries.isEmpty
-            retry = { [weak self] in
-                guard let self else { return }
-                Task { await self.loader.loadLatest(model: self.model) }
-            }
-        case .ranking:
-            entries = loader.ranking.isEmpty ? initialEntries : loader.ranking
-            pending = loader.rankingPending
-            failed = loader.rankingFailed
-            machine = loader.rankingWait
-            hasContent = !entries.isEmpty
-            retry = { [weak self] in
-                guard let self else { return }
-                Task { await self.loader.loadRanking(model: self.model) }
-            }
-        case .follow:
-            entries = loader.follow.isEmpty ? initialEntries : loader.follow
-            pending = hasAccount ? loader.followPending : false
-            failed = hasAccount ? loader.followFailed : false
-            machine = loader.followWait
-            hasContent = !entries.isEmpty
-            retry = { [weak self] in
-                guard let self else { return }
-                Task { await self.loader.loadFollow(model: self.model) }
-            }
-        }
-
-        syncWait("section", machine: machine, pending: pending, failed: failed)
-
-        let entriesKey = entries.map { "\($0.id)#\($0.viewText)#\($0.rank ?? 0)" }.joined(separator: ",")
-        let phaseKey: String
-        switch machine.phase {
-        case .idle: phaseKey = "idle"
-        case .waiting: phaseKey = "waiting"
-        case .skeleton: phaseKey = "skeleton"
-        case .failed: phaseKey = "failed"
-        }
-        let signature = "\(section.rawValue)|\(phaseKey)|\(hasAccount)|\(hasContent)|\(entriesKey)"
-        guard signature != bodySignature else { return }
-        bodySignature = signature
-        rebuildBody(phase: machine.phase, entries: entries, hasContent: hasContent, hasAccount: hasAccount, retry: retry)
-    }
-
-    private func rebuildBody(
-        phase: MobileWaitPhase,
-        entries: [MobileHomeEntry],
-        hasContent: Bool,
-        hasAccount: Bool,
-        retry: @escaping () -> Void
-    ) {
-        bodyHost.subviews.forEach { $0.removeFromSuperview() }
-
-        // 未登录的「关注更新」：登录引导卡，不显示空列表。
-        if section == .follow, !hasAccount {
-            let container = UIView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            let prompt = HomeLoginPromptCardView { [weak self] in
+    func collectionView(
+        _ collectionView: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        if self.section == .follow, !model.hasAccount {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: LoginPromptHostCell.reuseID,
+                for: indexPath
+            ) as! LoginPromptHostCell
+            cell.configure { [weak self] in
                 self?.model.presentLogin()
             }
-            container.addSubview(prompt)
-            NSLayoutConstraint.activate([
-                prompt.topAnchor.constraint(equalTo: container.topAnchor, constant: 40),
-                prompt.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-                prompt.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
-            pinBody(container)
-            return
+            return cell
         }
-
-        let view: UIView
-        switch phase {
-        case .failed:
-            if hasContent {
-                let stack = UIStackView()
-                stack.axis = .vertical
-                stack.spacing = 0
-                stack.alignment = .fill
-                stack.addArrangedSubview(FailureBannerView(onRetry: retry))
-                stack.addArrangedSubview(makeCards(entries))
-                view = stack
-            } else {
-                let container = UIView()
-                container.translatesAutoresizingMaskIntoConstraints = false
-                container.heightAnchor.constraint(equalToConstant: 120).isActive = true
-                container.addFilling(FailureStateView(onRetry: retry))
-                view = container
-            }
-        case .skeleton:
-            view = HomeLargeCardSkeletonView()
-        case .waiting:
-            let spacer = UIView()
-            spacer.translatesAutoresizingMaskIntoConstraints = false
-            spacer.heightAnchor.constraint(equalToConstant: 120).isActive = true
-            view = spacer
-        case .idle:
-            if entries.isEmpty {
-                let container = UIView()
-                container.translatesAutoresizingMaskIntoConstraints = false
-                let label = UILabel(
-                    text: "暂无内容",
-                    font: AppleUI.font(AppleUI.Typeface.caption),
-                    color: AppleUI.label3,
-                    alignment: .center
-                )
-                container.addSubview(label)
-                NSLayoutConstraint.activate([
-                    label.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-                    label.topAnchor.constraint(equalTo: container.topAnchor, constant: 28),
-                    label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -28),
-                ])
-                view = container
-            } else {
-                view = makeCards(entries)
-            }
+        if indexPath.item == pager.entries.count {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: FooterHostCell.reuseID,
+                for: indexPath
+            ) as! FooterHostCell
+            cell.configure(footer: footer)
+            return cell
         }
-        pinBody(view)
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: VideoListRowCell.reuseID,
+            for: indexPath
+        ) as! VideoListRowCell
+        cell.configure(entry: pager.entries[indexPath.item], showsViewCount: self.section.listShowsViewCount)
+        return cell
     }
 
-    private func makeCards(_ entries: [MobileHomeEntry]) -> UIView {
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = AppleUI.Metric.cardSpacing
-        stack.alignment = .fill
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        for entry in entries {
-            let card = HomeLargeVideoCardView(entry: entry) { [weak self] in
-                self?.openVideo(entry.video)
-            }
-            stack.addArrangedSubview(card)
-        }
-        return stack
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if self.section == .follow, !model.hasAccount { return }
+        guard indexPath.item < pager.entries.count else { return }
+        openVideo(pager.entries[indexPath.item].video)
     }
 
-    private func pinBody(_ view: UIView) {
-        view.translatesAutoresizingMaskIntoConstraints = false
-        bodyHost.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: bodyHost.topAnchor),
-            view.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor),
-        ])
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let offsetY = scrollView.contentOffset.y + scrollView.bounds.height
+        if offsetY > scrollView.contentSize.height - 240 {
+            footer.triggerIfNeeded()
+        }
+    }
+}
+
+// MARK: - 页脚 / 登录引导的承载 cell
+
+/// 承载 `InfiniteFooterView` 的 cell。
+final class FooterHostCell: UICollectionViewCell {
+    static let reuseID = "FooterHostCell"
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
     }
 
-    // MARK: 加载
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func loadIfNeeded() async {
-        switch section {
-        case .featured:
-            if model.videos.isEmpty, !model.isLoading, model.coreState == .ready {
-                await model.loadHome()
-            }
-        case .latest:
-            if loader.latest.isEmpty, initialEntries.isEmpty {
-                await loader.loadLatest(model: model)
-            }
-        case .ranking:
-            if loader.ranking.isEmpty, initialEntries.isEmpty {
-                await loader.loadRanking(model: model)
-            }
-        case .follow:
-            if loader.follow.isEmpty, initialEntries.isEmpty, model.hasAccount {
-                await loader.loadFollow(model: model)
-            }
-        }
+    func configure(footer: InfiniteFooterView) {
+        contentView.subviews.forEach { $0.removeFromSuperview() }
+        contentView.addFilling(footer)
+    }
+}
+
+/// 承载登录引导卡的 cell（未登录的「订阅更新」分区页）。
+final class LoginPromptHostCell: UICollectionViewCell {
+    static let reuseID = "LoginPromptHostCell"
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(onLogin: @escaping () -> Void) {
+        contentView.subviews.forEach { $0.removeFromSuperview() }
+        let prompt = ShelfLoginPromptCardView(onLogin: onLogin)
+        contentView.addFilling(prompt)
     }
 }
