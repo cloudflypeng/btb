@@ -215,7 +215,7 @@ final class ShelfLoginPromptCardView: UIView {
 
         let avatar = AvatarImageView(url: nil, size: 30)
         let label = UILabel(
-            text: "登录后查看关注 UP 的更新",
+            text: "登录后查看关注更新",
             font: AppleUI.Semantic.meta,
             color: AppleUI.Role.textSecondary,
             lines: 1,
@@ -374,60 +374,52 @@ enum ShelfLayout {
 
 // MARK: Hero 卡
 
-/// Hero 卡（全宽 16:9 出血、不圆角）：封面 + 两层底部渐变遮罩
-/// → 左下标题 22 Bold 白（最多 2 行）→ 上下文一行 → 按钮行（播放 + 更多）。
+/// Hero 卡（画面在上、文字在下，Apple TV iOS 的做法）：
+/// 封面（16:9、圆角 12、左右留 20 边距）→ 下方标题 22 Bold（最多 2 行）
+/// → 上下文一行（UP 名 · 多久前）→ 按钮行（播放 + 更多）。
+/// 文字不再压在封面上，任何封面都不会撞。
 final class HeroSlideView: UIView {
-    private let bottomGradient = CAGradientLayer()
+    /// 封面高度相对宽度的比例。
+    static let artworkRatio: CGFloat = 9.0 / 16.0
 
     init(entry: MobileHomeEntry, onPlay: @escaping () -> Void, onMore: @escaping () -> Void) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = AppleUI.Role.surface3
-        clipsToBounds = true
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        // 封面：16:9 全宽出血，不圆角、不压字。
+        let artwork = UIView()
+        artwork.translatesAutoresizingMaskIntoConstraints = false
+        artwork.backgroundColor = AppleUI.Role.surface3
+        artwork.clipsToBounds = true
+        addSubview(artwork)
 
         let image = RemoteImageView()
         image.setImage(url: entry.video.coverURL)
-        addFilling(image)
+        artwork.addFilling(image)
 
-        // 底部 90pt 深色渐变：顶边透明 → 45% 高度处 .45 → 底边 .8（只从底部往上渐隐）。
-        bottomGradient.colors = [
-            UIColor.black.withAlphaComponent(0.8).cgColor,
-            UIColor.black.withAlphaComponent(0.45).cgColor,
-            UIColor.black.withAlphaComponent(0).cgColor,
-        ]
-        bottomGradient.locations = [0, 0.45, 1]
-        bottomGradient.startPoint = CGPoint(x: 0.5, y: 1)
-        bottomGradient.endPoint = CGPoint(x: 0.5, y: 0)
-        layer.addSublayer(bottomGradient)
-
+        // 标题
         let title = UILabel(
             text: entry.video.title,
             font: AppleUI.Semantic.heroTitle,
-            color: .white,
+            color: AppleUI.Role.textPrimary,
             lines: 2
         )
         title.lineBreakMode = .byTruncatingTail
         title.isUserInteractionEnabled = false
-        title.layer.shadowColor = UIColor.black.cgColor
-        title.layer.shadowOpacity = 0.45
-        title.layer.shadowRadius = 3
-        title.layer.shadowOffset = CGSize(width: 0, height: 1)
         addSubview(title)
 
+        // 上下文：UP 名 · 多久前
         let owner = entry.video.ownerName.isEmpty ? "未知 UP 主" : entry.video.ownerName
         let ago = entry.video.publishedAgoText
-        let contextText = ago.isEmpty ? owner : "\(owner) · \(ago)"
         let context = UILabel(
-            text: contextText,
+            text: ago.isEmpty ? owner : "\(owner) · \(ago)",
             font: AppleUI.Semantic.meta,
-            color: UIColor.white.withAlphaComponent(0.82)
+            color: AppleUI.Role.textSecondary
         )
         context.lineBreakMode = .byTruncatingTail
         context.isUserInteractionEnabled = false
-        context.layer.shadowColor = UIColor.black.cgColor
-        context.layer.shadowOpacity = 0.4
-        context.layer.shadowRadius = 2
-        context.layer.shadowOffset = CGSize(width: 0, height: 1)
         addSubview(context)
 
         let play = HeroPlayButton(title: "播放") { onPlay() }
@@ -437,35 +429,35 @@ final class HeroSlideView: UIView {
         addSubview(more)
 
         NSLayoutConstraint.activate([
+            artwork.topAnchor.constraint(equalTo: topAnchor),
+            artwork.leadingAnchor.constraint(equalTo: leadingAnchor),
+            artwork.trailingAnchor.constraint(equalTo: trailingAnchor),
+            artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: Self.artworkRatio),
+
+            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 12),
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
             title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
-            title.bottomAnchor.constraint(equalTo: context.topAnchor, constant: -4),
+            title.heightAnchor.constraint(lessThanOrEqualToConstant: 56),
 
+            context.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
             context.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
-            context.trailingAnchor.constraint(lessThanOrEqualTo: more.leadingAnchor, constant: -12),
-            context.bottomAnchor.constraint(equalTo: play.topAnchor, constant: -10),
+            context.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
 
-            more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -AppleUI.Metric.pageMargin),
-            more.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            play.leadingAnchor.constraint(equalTo: leadingAnchor, constant: AppleUI.Metric.pageMargin),
+            play.topAnchor.constraint(equalTo: context.bottomAnchor, constant: 10),
+            play.heightAnchor.constraint(equalToConstant: 40),
+            play.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+
+            more.leadingAnchor.constraint(equalTo: play.trailingAnchor, constant: 10),
+            more.centerYAnchor.constraint(equalTo: play.centerYAnchor),
             more.heightAnchor.constraint(equalToConstant: 40),
             more.widthAnchor.constraint(equalToConstant: 40),
-
-            play.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -10),
-            play.bottomAnchor.constraint(equalTo: more.bottomAnchor),
-            play.heightAnchor.constraint(equalToConstant: 40),
         ])
 
         isAccessibilityElement = false
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        // 遮罩最多盖住画面 42%，不压封面的美术字。
-        let band = min(90, bounds.height * 0.42)
-        bottomGradient.frame = CGRect(x: 0, y: bounds.height - band, width: bounds.width, height: band)
-    }
 }
 
 /// Hero 的粉色「播放」按钮：高 40、圆角 12、play 图标 + 文字 16 Semibold。
@@ -586,7 +578,7 @@ final class HeroCarouselView: UIView {
             collectionView.topAnchor.constraint(equalTo: topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            collectionView.heightAnchor.constraint(equalTo: collectionView.widthAnchor, multiplier: 9.0 / 16.0),
+            collectionView.heightAnchor.constraint(equalTo: collectionView.widthAnchor, multiplier: 9.0 / 16.0, constant: 156),
 
             dotsStack.topAnchor.constraint(equalTo: collectionView.bottomAnchor, constant: 6),
             dotsStack.centerXAnchor.constraint(equalTo: centerXAnchor),

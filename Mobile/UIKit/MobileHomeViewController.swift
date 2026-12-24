@@ -69,6 +69,7 @@ final class MobileHomeViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateBottomInset()
         let width = view.bounds.width
         if abs(width - lastLayoutWidth) > 0.5 {
             lastLayoutWidth = width
@@ -77,6 +78,16 @@ final class MobileHomeViewController: UIViewController {
         if needsOffsetRestore, let offset = savedOffset, collectionView.contentSize.height > offset.y {
             collectionView.setContentOffset(offset, animated: false)
             needsOffsetRestore = false
+        }
+    }
+
+    /// 底部给标签栏（含安全区）留位置：最后一个分区不能被玻璃标签栏压住。
+    private func updateBottomInset() {
+        let tabHeight = tabBarController?.tabBar.bounds.height ?? 0
+        let safeBottom = view.safeAreaInsets.bottom
+        let bottom = max(tabHeight + safeBottom, AppleUI.Metric.contentBottomInset)
+        if abs(collectionView.contentInset.bottom - bottom) > 0.5 {
+            collectionView.contentInset.bottom = bottom
         }
     }
 
@@ -182,7 +193,7 @@ final class MobileHomeViewController: UIViewController {
 
     /// 首页布局：section 0 = hero 轮播，section 1...3 = 标题行 + 横向货架。
     private func makeLayout() -> UICollectionViewCompositionalLayout {
-        let heroHeight = view.bounds.width * 9.0 / 16.0 + 14
+        let heroHeight = view.bounds.width * 9.0 / 16.0 + 170
         let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
             guard let self else { return nil }
             if sectionIndex == 0 {

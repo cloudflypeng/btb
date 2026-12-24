@@ -163,6 +163,7 @@ final class PlayerCommentsHeaderView: UIView {
         sortButton.accessibilityLabel = PlayerCopy.commentSortLabel
         addSubview(sortButton)
 
+        allButton.translatesAutoresizingMaskIntoConstraints = false
         allLabel.translatesAutoresizingMaskIntoConstraints = false
         allLabel.font = AppleUI.Semantic.link
         allLabel.textColor = AppleUI.Role.link
@@ -189,7 +190,9 @@ final class PlayerCommentsHeaderView: UIView {
 
             allButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             allButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            allLabel.leadingAnchor.constraint(greaterThanOrEqualTo: allButton.leadingAnchor),
+            allButton.heightAnchor.constraint(equalToConstant: 44),
+            allButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 8),
+            allLabel.leadingAnchor.constraint(equalTo: allButton.leadingAnchor),
             allLabel.trailingAnchor.constraint(equalTo: allChevron.leadingAnchor, constant: -3),
             allLabel.centerYAnchor.constraint(equalTo: allButton.centerYAnchor),
             allChevron.trailingAnchor.constraint(equalTo: allButton.trailingAnchor),

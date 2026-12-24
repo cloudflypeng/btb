@@ -443,6 +443,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate {
     private func padded(_ content: UIView, top: CGFloat, bottom: CGFloat) -> UIView {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(content)
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: AppleUI.Metric.pageMargin),
