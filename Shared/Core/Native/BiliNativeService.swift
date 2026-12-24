@@ -38,6 +38,7 @@ actor BiliNativeService {
              "topic.square", "topic.feed", "topic.detail",
              "article.view", "article.info", "article.rank",
              "player.resolve", "player.progress",
+             "danmaku.send", "danmaku.like", "danmaku.report", "danmaku.recall",
              "video.weekly", "misc.music_detail":
             return true
         default:
@@ -399,6 +400,17 @@ actor BiliNativeService {
             return try await resolvePlayer(p)
         case "player.progress":
             return try await reportProgress(p)
+
+        // MARK: Danmaku
+
+        case "danmaku.send":
+            return try await sendDanmaku(p)
+        case "danmaku.like":
+            return try await likeDanmaku(p)
+        case "danmaku.report":
+            return try await reportDanmaku(p)
+        case "danmaku.recall":
+            return try await recallDanmaku(p)
 
         // MARK: Discover and misc
 
