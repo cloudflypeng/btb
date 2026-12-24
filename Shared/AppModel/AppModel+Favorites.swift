@@ -4,7 +4,6 @@ import AppKit
 import UIKit
 #endif
 import Foundation
-import SwiftUI
 
 extension AppModel {
     func loadPlaylists(force: Bool = false) async {
@@ -14,6 +13,7 @@ extension AppModel {
             return
         }
         guard force || favoriteFolders.isEmpty, !isLoadingPlaylists else { return }
+        if force { favoriteFolderPreviews = [:] }
         isLoadingPlaylists = true
         playlistsError = nil
         defer { isLoadingPlaylists = false }
@@ -32,6 +32,49 @@ extension AppModel {
         } catch {
             playlistsError = "播放列表加载失败：\(describe(error))"
         }
+    }
+
+    /// 收藏夹卡片的叠层封面。
+    ///
+    /// 收藏夹列表只带收藏夹自己的一张封面，卡片背后要叠的第二、三层来自
+    /// 收藏夹内第 2、3 条视频，所以在这里按收藏夹并发取一次前几条的封面，
+    /// 取到后缓存，下次进页面不再请求。视频数不足两条的收藏夹不用叠层，
+    /// 也不发请求。
+    func loadFavoriteFolderPreviews(limit: Int = 3) async {
+        guard hasAccount else { return }
+        let targets = favoriteFolders.filter { folder in
+            folder.count >= 2 && favoriteFolderPreviews[folder.id] == nil
+        }
+        guard !targets.isEmpty else { return }
+        await withTaskGroup(of: (Int64, [URL]).self) { group in
+            for folder in targets {
+                group.addTask { [weak self] in
+                    guard let self else { return (folder.id, []) }
+                    let covers = (try? await self.fetchFolderPreviewCovers(
+                        mediaID: folder.id,
+                        limit: limit
+                    )) ?? []
+                    return (folder.id, covers)
+                }
+            }
+            for await (id, covers) in group {
+                favoriteFolderPreviews[id] = covers
+            }
+        }
+    }
+
+    /// 取一个收藏夹里前 `limit` 条视频的封面（`fav.list`，ps 传小值）。
+    private func fetchFolderPreviewCovers(mediaID: Int64, limit: Int) async throws -> [URL] {
+        let value = try await core.call("fav.list", params: [
+            "media_id": .number(Double(mediaID)),
+            "pn": .number(1),
+            "ps": .number(Double(limit)),
+        ])
+        let response = try CoreCoding.decode(UpstreamResponse<FavListData>.self, from: value)
+        guard response.code == 0 else {
+            throw BBCoreError.upstream(code: response.code, message: response.message ?? "收藏夹预览加载失败")
+        }
+        return (response.data?.medias ?? []).compactMap { VideoItem.init(fav: $0)?.coverURL }
     }
 
     func createFavoriteFolder(

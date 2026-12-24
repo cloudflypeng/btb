@@ -1,4 +1,3 @@
-import SwiftUI
 import UIKit
 
 /// The app is portrait-only except while the player page is open, where it
@@ -25,14 +24,6 @@ final class MobileOrientation {
         scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
     }
-}
-
-/// Fullscreen host still used by the anime player; the video page rotates the
-/// app itself instead.
-final class LandscapePlayerHost: UIHostingController<AnyView> {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var prefersStatusBarHidden: Bool { true }
-    override var prefersHomeIndicatorAutoHidden: Bool { true }
 }
 
 final class MobileAppDelegate: NSObject, UIApplicationDelegate {

@@ -4,7 +4,6 @@ import AppKit
 import UIKit
 #endif
 import Foundation
-import SwiftUI
 
 extension AppModel {
     func startStream(for video: VideoItem, qn: Int64 = 80, codec: String = "hevc") async throws -> StreamSession {

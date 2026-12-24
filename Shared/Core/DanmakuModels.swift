@@ -1,4 +1,3 @@
-import SwiftUI
 
 struct DanmakuSegmentResponse: Decodable {
     let elems: [DanmakuElem]?
@@ -86,11 +85,4 @@ struct DanmakuItem: Identifiable, Hashable {
         return max(units, 2)
     }
 
-    var color: Color {
-        Color(
-            red: Double((colorValue >> 16) & 0xFF) / 255,
-            green: Double((colorValue >> 8) & 0xFF) / 255,
-            blue: Double(colorValue & 0xFF) / 255
-        )
-    }
 }

@@ -1,4 +1,3 @@
-import SwiftUI
 import UIKit
 
 /// 批 C 手势仲裁（规格 §2 / 播放页控件规格 §1）。
@@ -15,38 +14,6 @@ import UIKit
 /// 方向判定（规格 §2.3）：`|dx| > |dy| × 1.2` 判横向，否则纵向；**一次触摸内判定一次即锁定，不改判**。
 /// 一次触摸结束前没有任何手势成立 → **什么都不发生**（宁可无反馈，不要误触）。
 // MARK: - 单击 / 长按 仲裁
-
-/// 铺在可点区域上的仲裁层：单击立即回调、长按走系统识别器、位移 >10pt 取消点击。
-struct MobileGestureArbitration: UIViewRepresentable {
-    /// 单击（0 延迟）。
-    var onTap: () -> Void
-    /// 长按（≥500ms，位移 <10pt）触发；触发后同一次触摸不再补发单击。
-    var onLongPress: (() -> Void)?
-    /// 双击：交给 `MobileDoubleTapCoordinator`（系统双击识别器在窗口层）。
-    var onDoubleTap: (() -> Void)?
-    /// 双击时的归属标识（一般是数据 id），用于窗口层双击与列表项对上号。
-    var doubleTapID: String?
-    /// 双击时记录的位置（窗口坐标），用于判断两次点击是否落在同一处。
-    var doubleTapAnchor: CGPoint?
-
-    func makeUIView(context: Context) -> MobileArbitrationUIView {
-        let view = MobileArbitrationUIView()
-        view.onTap = onTap
-        view.onLongPress = onLongPress
-        view.onDoubleTap = onDoubleTap
-        view.doubleTapID = doubleTapID
-        view.doubleTapAnchor = doubleTapAnchor
-        return view
-    }
-
-    func updateUIView(_ uiView: MobileArbitrationUIView, context: Context) {
-        uiView.onTap = onTap
-        uiView.onLongPress = onLongPress
-        uiView.onDoubleTap = onDoubleTap
-        uiView.doubleTapID = doubleTapID
-        uiView.doubleTapAnchor = doubleTapAnchor
-    }
-}
 
 /// 仲裁层本体。
 final class MobileArbitrationUIView: UIView, UIGestureRecognizerDelegate {
@@ -199,83 +166,5 @@ final class MobileDoubleTapCoordinator {
     /// 清掉登记（页面切换、列表刷新时调用，避免陈旧的单击被后面的双击误用）。
     func reset() {
         pending = nil
-    }
-}
-
-/// 把系统双击识别器装到窗口上（`numberOfTapsRequired = 2`，内部即失败依赖）。
-///
-/// 识别器 `cancelsTouchesInView = false` 且允许同时识别：不吞掉任何触摸，
-/// 只在「上一次单击登记还在、位置吻合」时把双击反馈叠加上去。
-struct MobileDoubleTapWindowBridge: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        DispatchQueue.main.async {
-            context.coordinator.attach(to: view.window)
-        }
-        // 视图刚进层级时 `window` 可能还是 nil，再补一次。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            context.coordinator.attach(to: view.window)
-        }
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        DispatchQueue.main.async {
-            context.coordinator.attach(to: uiView.window)
-        }
-    }
-
-    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
-        coordinator.detach()
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        private var recognizer: UITapGestureRecognizer?
-        private weak var window: UIWindow?
-
-        func attach(to window: UIWindow?) {
-            let target = window ?? Self.keyWindow()
-            guard let target, self.window !== target else { return }
-            detach()
-            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
-            recognizer.numberOfTapsRequired = 2
-            recognizer.cancelsTouchesInView = false
-            recognizer.delegate = self
-            target.addGestureRecognizer(recognizer)
-            self.recognizer = recognizer
-            self.window = target
-        }
-
-        private static func keyWindow() -> UIWindow? {
-            UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap { $0.windows }
-                .first { $0.isKeyWindow }
-        }
-
-        func detach() {
-            if let recognizer, let window {
-                window.removeGestureRecognizer(recognizer)
-            }
-            recognizer = nil
-            window = nil
-        }
-
-        @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
-            guard let view = recognizer.view else { return }
-            let point = recognizer.location(in: view)
-            MobileDoubleTapCoordinator.shared.handleDoubleTap(at: point)
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
     }
 }

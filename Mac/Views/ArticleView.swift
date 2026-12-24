@@ -10,7 +10,7 @@ struct ArticleView: View {
         Group {
             if let detail = model.articleDetail {
                 ArticleWebView(
-                    html: ArticleHTMLBuilder.html(for: detail, scheme: scheme)
+                    html: ArticleHTMLBuilder.html(for: detail, isDark: scheme == .dark)
                 )
                 .id("\(detail.id)-\(scheme == .dark ? "dark" : "light")")
             } else if let error = model.articleError {

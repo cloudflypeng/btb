@@ -1,6 +1,6 @@
+import Foundation
 import AVFoundation
 import AVKit
-import SwiftUI
 
 @MainActor
 @Observable
@@ -633,6 +633,15 @@ final class MobilePlaybackController: NSObject {
             applyRate()
             isPlaying = true
         }
+        refreshNowPlaying()
+    }
+
+    /// 暂停（弹层 / 投屏前先停画面）。
+    func pause() {
+        guard let player, player.timeControlStatus == .playing else { return }
+        player.pause()
+        isPlaying = false
+        reportProgress(event: "pause", seconds: currentTime)
         refreshNowPlaying()
     }
 

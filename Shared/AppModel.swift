@@ -4,7 +4,6 @@ import AppKit
 import UIKit
 #endif
 import Observation
-import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case home
@@ -299,6 +298,8 @@ final class AppModel {
     var followSearchInput = ""
     var followSearchKeyword = ""
     var specialFollowMids: Set<Int64> = []
+    /// 特别关注 UP 主（保持接口返回的顺序，用于首页 hero 逐个取最新投稿）。
+    var specialFollowMidsOrdered: [Int64] = []
     var specialFollowMidsLoaded = false
     var followers: [FollowingUP] = []
     var followersTotal = 0
@@ -364,6 +365,8 @@ final class AppModel {
     var photoSavingIDs: Set<String> = []
 
     var favoriteFolders: [FavFolder] = []
+    /// 收藏夹卡片的叠层封面：按收藏夹 id 缓存，第 1 条是收藏夹内最新一条视频的封面。
+    var favoriteFolderPreviews: [Int64: [URL]] = [:]
     var isLoadingPlaylists = false
     var playlistsError: String?
     var selectedFolder: FavFolder?

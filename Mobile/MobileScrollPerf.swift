@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// 批 C 滚动性能支撑（规格 §5）。
 ///

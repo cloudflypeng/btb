@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+import UIKit
 
 /// 批次三的占位数据集中放在这里（规格 §0）：以后接真接口只换这一处，
 /// 界面上不出现「示例」「测试」字样，文案按真实语气写。
@@ -93,11 +94,11 @@ enum PlaceholderData {
             }
         }
 
-        var color: Color {
+        var color: UIColor {
             switch self {
-            case .hot: return Color(hex: 0xFF5C5C)
-            case .new: return Color(hex: 0x3EA6FF)
-            case .rising: return Color(hex: 0x9499A0)
+            case .hot: return UIColor(hex: 0xFF5C5C)
+            case .new: return UIColor(hex: 0x3EA6FF)
+            case .rising: return UIColor(hex: 0x9499A0)
             }
         }
     }

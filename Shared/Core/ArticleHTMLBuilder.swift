@@ -1,8 +1,7 @@
-import SwiftUI
 
 enum ArticleHTMLBuilder {
-    static func html(for detail: ArticleDetail, scheme: ColorScheme, compact: Bool = false) -> String {
-        let dark = scheme == .dark
+    static func html(for detail: ArticleDetail, isDark: Bool, compact: Bool = false) -> String {
+        let dark = isDark
         let background = dark ? "#141416" : "#ffffff"
         let text = dark ? "#e8e8ea" : "#18181b"
         let secondary = dark ? "#9d9da3" : "#6b6b70"
