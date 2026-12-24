@@ -512,7 +512,7 @@ final class MobileHomeViewController: UIViewController {
             if index < shelfSignatures.count, shelfSignatures[index] == signature { continue }
             let range = IndexSet(integersIn: (2 + index * 2)...(3 + index * 2))
             let count = entries.count + (loginPrompt ? 1 : 0)
-            if index < shelfCounts.count, shelfCounts[index] != count {
+            if index >= shelfCounts.count || shelfCounts[index] != count {
                 // 条数变了整表重载，避免集合视图按旧条数校验崩溃。
                 shelfCounts = []
                 collectionView.reloadData()
