@@ -141,8 +141,17 @@ final class MobileHomeShelfModel {
             pages = Int(args[index + 1])
         }
         guard let pages, pages > 1 else { return }
-        guard hero.count == 1, recommend.count >= pages else { return }
-        hero.append(contentsOf: recommend.prefix(pages - 1))
+        // 按视频去重：hero 本身就是推荐的第一条，直接补前缀会把同一个视频
+        // 塞进两页，集合视图的重复 item id 会直接崩。去重后不足 N 条就只给
+        // 实际条数，不硬塞。
+        var seen = Set(hero.map(\.id))
+        var extra: [MobileHomeEntry] = []
+        for entry in recommend where extra.count + hero.count < pages {
+            guard !seen.contains(entry.id) else { continue }
+            seen.insert(entry.id)
+            extra.append(entry)
+        }
+        hero.append(contentsOf: extra)
         #endif
     }
 

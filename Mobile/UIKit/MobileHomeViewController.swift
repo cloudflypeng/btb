@@ -456,7 +456,14 @@ final class MobileHomeViewController: UIViewController {
 
     /// hero 轮播内容：特别关注投稿，没有就回落一条普通推荐（绝不留空）。
     private func heroEntries() -> [MobileHomeEntry] {
-        if !shelves.hero.isEmpty { return shelves.hero }
+        // 同一个视频只出现一次：正交 section 的 item id 重复会让集合视图直接崩。
+        var seen = Set<String>()
+        var unique: [MobileHomeEntry] = []
+        for entry in shelves.hero where !seen.contains(entry.id) {
+            seen.insert(entry.id)
+            unique.append(entry)
+        }
+        if !unique.isEmpty { return unique }
         let fallback = shelves.recommend.first ?? model.videos.first.map { MobileHomeEntry(video: $0) }
         return fallback.map { [$0] } ?? []
     }
