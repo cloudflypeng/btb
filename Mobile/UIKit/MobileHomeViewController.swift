@@ -67,6 +67,10 @@ final class MobileHomeViewController: UIViewController {
     private var observedHeroScrollView: UIScrollView?
 
     private var heroSignature = "\u{0}"
+    /// 上一轮渲染时 hero 的条数，用来判断能不能只重载分区。
+    private var heroItemCount = 0
+    /// 各货架上一轮的条数。
+    private var shelfCounts: [Int] = []
     private var shelfSignatures: [String] = []
 
     // MARK: 生命周期
@@ -474,8 +478,15 @@ final class MobileHomeViewController: UIViewController {
         guard signature != heroSignature else { return }
         heroSignature = signature
         heroPage = 0
-        collectionView.reloadSections(IndexSet(integer: 0))
-        collectionView.reloadSections(IndexSet(integer: 1))
+        // 条数变了就整表重载：只 reloadSections 会让集合视图按旧快照里的
+        // 条数校验，直接抛 "Invalid Number Of Items In Section"。
+        if heroItemCount != entries.count {
+            heroItemCount = entries.count
+            collectionView.reloadData()
+        } else {
+            collectionView.reloadSections(IndexSet(integer: 0))
+            collectionView.reloadSections(IndexSet(integer: 1))
+        }
         if !needsHeroPageRestore {
             heroOrthogonalScrollView?.setContentOffset(.zero, animated: false)
         }
@@ -499,9 +510,23 @@ final class MobileHomeViewController: UIViewController {
             let signature = "\(section.rawValue)|\(loginPrompt)|\(entries.map(\.id).joined(separator: ","))"
             signatures.append(signature)
             if index < shelfSignatures.count, shelfSignatures[index] == signature { continue }
-            collectionView.reloadSections(IndexSet(integersIn: (2 + index * 2)...(3 + index * 2)))
+            let range = IndexSet(integersIn: (2 + index * 2)...(3 + index * 2))
+            let count = entries.count + (loginPrompt ? 1 : 0)
+            if index < shelfCounts.count, shelfCounts[index] != count {
+                // 条数变了整表重载，避免集合视图按旧条数校验崩溃。
+                shelfCounts = []
+                collectionView.reloadData()
+                shelfSignatures = signatures
+                return
+            }
+            collectionView.reloadSections(range)
         }
         shelfSignatures = signatures
+        shelfCounts = MobileHomeSection.allCases.enumerated().map { index, section in
+            let entries = entries(for: section)
+            let loginPrompt = section == .follow && !model.hasAccount
+            return entries.count + (loginPrompt ? 1 : 0)
+        }
     }
 }
 

@@ -119,6 +119,7 @@ final class MobileHomeShelfModel {
     func loadHero(model: AppModel) async {
         guard model.coreState == .ready, model.hasAccount else {
             hero = Array(recommend.prefix(1))
+            applyHeroTestSeedIfNeeded()
             return
         }
         do {
@@ -130,10 +131,11 @@ final class MobileHomeShelfModel {
         applyHeroTestSeedIfNeeded()
     }
 
-    /// UI 自测用：启动参数 `-uiTestHeroPages N` 时给 hero 补 N-1 条普通推荐，
-    /// 用来在没有多条特别关注更新时验证轮播的分页点与切页。仅 DEBUG 生效。
+    /// UI 自测用：启动参数 `-uiTestHeroPages N` 或环境变量
+    /// `BTB_UI_TEST_HERO_PAGES=N` 时给 hero 补到 N 页，用来在没有多条特别
+    /// 关注更新时验证轮播的分页点与切页。只有显式给出这个开关才会生效，
+    /// 正式包不设置就完全不触发。
     private func applyHeroTestSeedIfNeeded() {
-        #if DEBUG
         let env = ProcessInfo.processInfo.environment
         let args = ProcessInfo.processInfo.arguments
         var pages = env["BTB_UI_TEST_HERO_PAGES"].flatMap(Int.init)
@@ -152,7 +154,6 @@ final class MobileHomeShelfModel {
             extra.append(entry)
         }
         hero.append(contentsOf: extra)
-        #endif
     }
 
     /// 热门视频：`video.hot` 第一页，按播放量降序，前 3 名带序号。
