@@ -197,7 +197,10 @@ final class PlayerControlsView: UIView {
     /// 返回 false = 没找到系统按钮（调用方可以回落）。
     @discardableResult
     func presentRoutePicker() -> Bool {
-        guard let button = routePicker.subviews.compactMap({ $0 as? UIButton }).first else { return false }
+        // 系统路由选择器只有在屏幕上可见时点击才有效；控制层收起或不在窗口里时
+        // 交给调用方回落到 App 自己的投屏设备列表，避免点了没反应。
+        guard routePicker.window != nil, !routePicker.isHidden,
+              let button = routePicker.subviews.compactMap({ $0 as? UIButton }).first else { return false }
         button.sendActions(for: .touchUpInside)
         return true
     }
