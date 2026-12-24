@@ -13,6 +13,7 @@ extension AppModel {
             return
         }
         guard force || favoriteFolders.isEmpty, !isLoadingPlaylists else { return }
+        if force { favoriteFolderPreviews = [:] }
         isLoadingPlaylists = true
         playlistsError = nil
         defer { isLoadingPlaylists = false }
