@@ -49,27 +49,31 @@ final class UPHeaderView: UIView {
         let statsRow = UIStackView()
         statsRow.axis = .horizontal
         statsRow.alignment = .center
-        statsRow.spacing = 10
-        if let follower = up?.follower, follower > 0 {
-            statsRow.addArrangedSubview(UILabel(
-                text: "\(MobileFormat.count(follower))粉丝",
+        statsRow.distribution = .fillEqually
+        statsRow.spacing = 8
+        func statColumn(_ value: Int?, _ title: String) -> UIView {
+            let number = UILabel(
+                text: value.map { MobileFormat.count($0) } ?? "—",
+                font: .systemFont(ofSize: 16, weight: .bold),
+                color: AppThemeUI.text,
+                alignment: .center
+            )
+            let caption = UILabel(
+                text: title,
                 font: .systemFont(ofSize: 11.5),
-                color: AppThemeUI.secondary
-            ))
+                color: AppThemeUI.secondary,
+                alignment: .center
+            )
+            let column = UIStackView(arrangedSubviews: [number, caption])
+            column.axis = .vertical
+            column.spacing = 2
+            return column
         }
-        if let count = up?.archiveCount, count > 0 {
-            statsRow.addArrangedSubview(UILabel(
-                text: "\(MobileFormat.count(count))投稿",
-                font: .systemFont(ofSize: 11.5),
-                color: AppThemeUI.secondary
-            ))
-        }
-        let statsSpacer = UIView()
-        statsSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        statsSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        statsRow.addArrangedSubview(statsSpacer)
+        statsRow.addArrangedSubview(statColumn(up?.follower, "粉丝"))
+        statsRow.addArrangedSubview(statColumn(up?.following, "关注"))
+        statsRow.addArrangedSubview(statColumn(up?.archiveCount, "投稿"))
 
-        let infoStack = UIStackView(arrangedSubviews: [nameRow, statsRow])
+        let infoStack = UIStackView(arrangedSubviews: [nameRow])
         infoStack.axis = .vertical
         infoStack.alignment = .fill
         infoStack.spacing = 4
@@ -94,7 +98,16 @@ final class UPHeaderView: UIView {
         topRow.spacing = 14
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let outer = UIStackView(arrangedSubviews: [topRow])
+        let bannerView = RemoteImageView()
+        bannerView.translatesAutoresizingMaskIntoConstraints = false
+        bannerView.clipsToBounds = true
+        bannerView.contentMode = .scaleAspectFill
+        bannerView.layer.cornerRadius = 14
+        bannerView.layer.cornerCurve = .continuous
+        bannerView.isHidden = true
+        bannerView.heightAnchor.constraint(equalToConstant: 150).isActive = true
+
+        let outer = UIStackView(arrangedSubviews: [bannerView, topRow, statsRow])
         outer.axis = .vertical
         outer.alignment = .fill
         outer.spacing = 11
@@ -158,6 +171,17 @@ final class UPHeaderView: UIView {
             actionRow.spacing = 8
             actionRow.translatesAutoresizingMaskIntoConstraints = false
             outer.addArrangedSubview(actionRow)
+        }
+
+        // 头图版：横幅够宽才显示；比例不合适（裁掉一半以上）就留在头像版。
+        if let url = up?.topPhotoURL {
+            Task { @MainActor [weak bannerView] in
+                guard let image = await BtbImageCache.shared.load(url, pixels: 1200),
+                      image.size.height > 0,
+                      image.size.width / image.size.height >= 1.6 else { return }
+                bannerView?.setImage(url: url)
+                bannerView?.isHidden = false
+            }
         }
 
         NSLayoutConstraint.activate([
