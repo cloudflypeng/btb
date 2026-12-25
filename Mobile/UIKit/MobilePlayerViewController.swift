@@ -23,8 +23,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private let gestureView = MobilePlayerGestureView()
     private let feedback = MobilePlayerFeedbackView()
     private let failureOverlay = UIView()
-    private let dismissButton = PlayerFloatingCircleButton(systemImage: "chevron.down", accessibilityLabel: "关闭")
-    private let moreButton = PlayerFloatingCircleButton(systemImage: "ellipsis", accessibilityLabel: "更多")
+    private let exitFullscreen = PlayerFloatingCircleButton(systemImage: "arrow.down.right.and.arrow.up.left", accessibilityLabel: "退出全屏")
+
     private let detailCard = PlayerDetailCardView()
 
     private var videoWidthConstraint: NSLayoutConstraint!
@@ -47,8 +47,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private let stats = UILabel()
     private var ownerKey = ""
     private var expanded = false
-    private var overlayHidden = false
-    private var hideOverlayAfter: TimeInterval?
     private var portraitHeight: CGFloat = 390
     private var dragStart: CGFloat = 390
     private var videoTop: NSLayoutConstraint!
@@ -108,8 +106,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         view.backgroundColor = .black
 
         buildVideoUpper()
-        // Start unobstructed before metadata or the first decoded frame arrives.
-        setOverlayHidden(true)
         buildScrollPanel()
         edgePan.delegate = self
         edgePan.maximumNumberOfTouches = 1
@@ -193,7 +189,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         }
     }
 
-    override var prefersStatusBarHidden: Bool { isLandscapeMode || overlayHidden }
+    override var prefersStatusBarHidden: Bool { isLandscapeMode || videoAspect >= 1 }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { isLandscapeMode }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { MobileOrientation.shared.mask }
@@ -264,15 +260,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             ])
         }
 
-        dismissButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
-        moreButton.addAction(UIAction { [weak self] _ in self?.handleMoreTap() }, for: .touchUpInside)
-        videoContainer.addSubview(dismissButton)
-        videoContainer.addSubview(moreButton)
+        detailCard.more.addAction(UIAction { [weak self] _ in self?.presentMoreSheet() }, for: .touchUpInside)
+        exitFullscreen.isHidden = true
+        exitFullscreen.addAction(UIAction { [weak self] _ in self?.handleFullscreenTap() }, for: .touchUpInside)
+        videoContainer.addSubview(exitFullscreen)
         NSLayoutConstraint.activate([
-            dismissButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            dismissButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
-            moreButton.topAnchor.constraint(equalTo: dismissButton.topAnchor),
-            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            exitFullscreen.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            exitFullscreen.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
         ])
 
         videoTop = videoContainer.topAnchor.constraint(equalTo: view.topAnchor)
@@ -519,7 +513,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         gestureView.allowsEdgeDismiss = false
         gestureView.onSingleTap = { [weak self] in
             guard let self else { return }
-            self.setOverlayHidden(!self.overlayHidden)
+            if self.isLandscapeMode { self.exitFullscreen.isHidden.toggle() }
         }
         gestureView.onDoubleTap = { [weak self] zone in self?.handleDoubleTap(zone) }
 
@@ -573,28 +567,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func setOverlayHidden(_ hidden: Bool) {
-        hideOverlayAfter = nil
-        overlayHidden = hidden
-        dismissButton.isHidden = hidden
-        moreButton.isHidden = hidden
-        setNeedsStatusBarAppearanceUpdate()
-    }
-
     private func tick() {
-        // Wide frames can have captions directly underneath the corner controls.
-        if videoAspect >= 1, playback.isPlaying, playback.isReady, !overlayHidden,
-           !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning,
-           presentedViewController == nil, !isLandscapeMode {
-            let now = ProcessInfo.processInfo.systemUptime
-            if let deadline = hideOverlayAfter {
-                if now >= deadline { setOverlayHidden(true) }
-            } else {
-                hideOverlayAfter = now + 2
-            }
-        } else {
-            hideOverlayAfter = nil
-        }
         updateProgressDisplay()
         detailCard.setPlaying(playback.isPlaying)
     }
@@ -775,9 +748,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     }
 
     private func applyAspect(_ ratio: CGFloat) {
-        let changedOrientation = (ratio < 1) != (videoAspect < 1)
         videoAspect = ratio
-        if changedOrientation && !isLandscapeMode { setOverlayHidden(ratio >= 1) }
         view.setNeedsLayout()
     }
 
@@ -928,7 +899,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         let landscape = view.bounds.width > view.bounds.height
         guard landscape != isLandscapeMode else { return }
         isLandscapeMode = landscape
-        setOverlayHidden(!landscape && videoAspect >= 1)
         updatePanel()
         if landscape {
             NSLayoutConstraint.deactivate(portraitConstraints)
@@ -936,7 +906,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             detailCard.isHidden = true
             scrollPanel.isHidden = true
             videoContainer.layer.cornerRadius = 0
-            moreButton.setIcon("arrow.down.right.and.arrow.up.left", accessibilityLabel: "退出全屏")
+            exitFullscreen.isHidden = false
             view.endEditing(true)
         } else {
             NSLayoutConstraint.deactivate(landscapeConstraints)
@@ -946,7 +916,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             detailCard.isHidden = false
             scrollPanel.isHidden = false
             videoContainer.layer.cornerRadius = 0
-            moreButton.setIcon("ellipsis", accessibilityLabel: "更多")
+            exitFullscreen.isHidden = true
         }
         setNeedsStatusBarAppearanceUpdate()
         view.setNeedsLayout()
@@ -1002,10 +972,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         )
         favoriteButton.showsMenuAsPrimaryAction = true
         favoriteButton.menu = makeFavoriteMenu()
-        detailCard.favorite.menu = makeFavoriteMenu()
-        detailCard.favorite.setImage(UIImage(systemName: favorited ? "star.fill" : "star"), for: .normal)
-        detailCard.favorite.tintColor = favorited ? PlayerPalette.accent : PlayerPalette.secondary
-        detailCard.favorite.accessibilityLabel = favorited ? "已收藏" : "收藏"
         actionStack.addArrangedSubview(favoriteButton)
 
         let shareButton = PlayerDetailActionButton(glyph: .share, caption: "分享", active: false) { [weak self] in
@@ -1416,12 +1382,10 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         requestOrientation(isLandscapeMode ? .portrait : .landscapeRight)
     }
 
-    private func handleMoreTap() {
-        if isLandscapeMode {
-            requestOrientation(.portrait)
-        } else {
-            presentMoreSheet()
-        }
+    override func accessibilityPerformEscape() -> Bool {
+        guard !isFinishing, presentedViewController == nil, navigationController?.transitionCoordinator == nil else { return false }
+        if isLandscapeMode { requestOrientation(.portrait) } else { close() }
+        return true
     }
 
     private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
@@ -1495,7 +1459,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         present(activity, animated: true)
     }
 
-    /// 右上「⋯」：系统 action sheet（取消 / 稍后再看 / 复制链接 / 不感兴趣 / 缓存 / 举报）。
+    /// 控制区「⋯」：系统 action sheet（取消 / 稍后再看 / 复制链接 / 不感兴趣 / 缓存 / 举报）。
     private func presentMoreSheet() {
         guard presentedViewController == nil else { return }
         playback.pause()
@@ -1525,7 +1489,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
 
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = view
-            let rect = moreButton.convert(moreButton.bounds, to: view)
+            let rect = detailCard.more.convert(detailCard.more.bounds, to: view)
             popover.sourceRect = rect
         }
         present(sheet, animated: true)

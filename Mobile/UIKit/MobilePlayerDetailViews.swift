@@ -450,7 +450,7 @@ final class PlayerDetailCardView: UIView, AVRoutePickerViewDelegate {
     var onExpand: (() -> Void)?
     let progressView = PlayerDetailProgressView()
     let handle = PlayerResizeHandle()
-    let favorite = UIButton(type: .system)
+    let more = UIButton(type: .system)
     private let title = UILabel()
     private let meta = UILabel()
     private let time = UILabel()
@@ -461,7 +461,7 @@ final class PlayerDetailCardView: UIView, AVRoutePickerViewDelegate {
     private let fullscreen = UIButton(type: .system)
     private let skeleton = UIView()
     private let grip = UIView()
-    private var normal: [UIView] { [title, meta, favorite, progressView, picker, back, forward, fullscreen] }
+    private var normal: [UIView] { [title, meta, progressView, picker, back, forward, fullscreen] }
     private var compact = false
     private var loading = false
 
@@ -482,9 +482,11 @@ final class PlayerDetailCardView: UIView, AVRoutePickerViewDelegate {
         time.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         time.adjustsFontSizeToFitWidth = true
         time.textColor = .white
-        favorite.showsMenuAsPrimaryAction = true
-        favorite.tintColor = PlayerPalette.secondary
-        favorite.accessibilityLabel = "收藏"
+        more.accessibilityIdentifier = "player.more"
+        more.accessibilityLabel = "更多"
+        more.tintColor = PlayerPalette.secondary
+        more.setImage(UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)), for: .normal)
+        addSubview(more)
         picker.prioritizesVideoDevices = true
         picker.tintColor = .white
         picker.activeTintColor = PlayerPalette.accent
@@ -537,16 +539,16 @@ final class PlayerDetailCardView: UIView, AVRoutePickerViewDelegate {
         let w = bounds.width, x = w / 2
         title.frame = CGRect(x: 56, y: 6, width: w - 112, height: 44)
         meta.frame = CGRect(x: 56, y: 49, width: w - 112, height: 24)
-        favorite.frame = CGRect(x: w - 55, y: 25, width: 44, height: 44)
+        more.frame = CGRect(x: w - 55, y: compact ? 7 : 25, width: 44, height: 44)
         progressView.frame = CGRect(x: 22, y: 91, width: w - 44, height: 44)
         picker.frame = CGRect(x: 10, y: 148, width: 44, height: 44)
         fullscreen.frame = CGRect(x: w - 54, y: 148, width: 44, height: 44)
         let half = min(52, max(32, x - 116))
         back.frame = CGRect(x: x - half - 62, y: 143, width: 54, height: 54)
         forward.frame = CGRect(x: x + half + 8, y: 143, width: 54, height: 54)
-        play.frame = compact ? CGRect(x: w - 82, y: 7, width: 62, height: 44) : CGRect(x: x - half, y: 143, width: half * 2, height: 54)
+        play.frame = compact ? CGRect(x: w - 115, y: 7, width: 56, height: 44) : CGRect(x: x - half, y: 143, width: half * 2, height: 54)
         for b in [back, play, forward] { b.layer.cornerRadius = b.bounds.height / 2 }
-        time.frame = CGRect(x: 20, y: 0, width: handle.isHidden ? w - 112 : x - 54, height: 58)
+        time.frame = CGRect(x: 20, y: 0, width: handle.isHidden ? w - 142 : x - 54, height: 58)
         handle.frame = CGRect(x: x - 32, y: 0, width: 64, height: 44)
         grip.frame = CGRect(x: 14, y: 5, width: 36, height: 4)
         skeleton.frame = bounds
