@@ -102,6 +102,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         view.backgroundColor = .black
 
         buildVideoUpper()
+        // Start unobstructed before metadata or the first decoded frame arrives.
+        setOverlayHidden(true)
         buildScrollPanel()
         wire()
 
@@ -729,7 +731,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
               width > 0, height > 0 else { return }
         let ratio = CGFloat(width) / CGFloat(height)
         guard abs(ratio - videoAspect) > 0.001 else { return }
+        applyAspect(ratio)
+    }
+
+    private func applyAspect(_ ratio: CGFloat) {
+        let changedOrientation = (ratio < 1) != (videoAspect < 1)
         videoAspect = ratio
+        if changedOrientation && !isLandscapeMode { setOverlayHidden(ratio >= 1) }
         view.setNeedsLayout()
     }
 
@@ -742,8 +750,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
               size.width > 1, size.height > 1 else { return }
         let ratio = size.width / size.height
         guard abs(ratio - videoAspect) > 0.001 else { return }
-        videoAspect = ratio
-        view.setNeedsLayout()
+        applyAspect(ratio)
     }
 
     private func refreshDetailCard() {
@@ -881,7 +888,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         let landscape = view.bounds.width > view.bounds.height
         guard landscape != isLandscapeMode else { return }
         isLandscapeMode = landscape
-        setOverlayHidden(false)
+        setOverlayHidden(!landscape && videoAspect >= 1)
         updatePanel()
         if landscape {
             NSLayoutConstraint.deactivate(portraitConstraints)
