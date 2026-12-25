@@ -785,14 +785,15 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     }
 
     private var maxPortraitHeight: CGFloat {
-        min(494, max(1, view.bounds.height - 74 - 64 - 160 - CommentPageInputBar.contentHeight - view.safeAreaInsets.bottom))
+        min(494, max(1, view.bounds.height - view.safeAreaInsets.top - 74 - 64 - 160 - CommentPageInputBar.contentHeight - view.safeAreaInsets.bottom))
     }
 
     private func updateVideoSize() {
         guard !isLandscapeMode else { return }
         let portrait = videoAspect < 1
         let width = view.bounds.width
-        let top = portrait ? 0 : view.safeAreaInsets.top
+        // Keep embedded text and watermarks below the camera cutout, even while resizing.
+        let top = view.safeAreaInsets.top
         let available = view.bounds.height - top - 294
         let limit = expanded && portrait ? min(maxPortraitHeight, portraitHeight) : available
         let height = max(1, min(width / max(videoAspect, 0.1), limit))

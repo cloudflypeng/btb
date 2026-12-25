@@ -400,7 +400,7 @@ final class PlayerCommentRowView: UIView {
             UILabel(
                 text: comment.timeText,
                 font: AppleUI.font(AppleUI.Typeface.caption),
-                color: AppleUI.Role.textTertiary
+                color: playerStyle ? PlayerPalette.secondary : AppleUI.Role.textTertiary
             ),
         ])
         header.axis = .horizontal
@@ -416,7 +416,7 @@ final class PlayerCommentRowView: UIView {
             ),
             text: MobileFormat.count(comment.likeCount),
             font: AppleUI.font(AppleUI.Typeface.caption, numeric: true),
-            color: comment.isLiked ? (playerStyle ? PlayerPalette.accent : AppleUI.Role.brand) : AppleUI.Role.textTertiary,
+            color: comment.isLiked ? (playerStyle ? PlayerPalette.accent : AppleUI.Role.brand) : (playerStyle ? PlayerPalette.secondary : AppleUI.Role.textTertiary),
             spacing: 3,
             minWidth: 44,
             minHeight: playerStyle ? 44 : 32
@@ -532,7 +532,7 @@ final class PlayerCommentRowView: UIView {
             let all = PlayerCommentButton(
                 text: PlayerCopy.commentRepliesAll(comment.replyCount),
                 font: AppleUI.font(size: 13, weight: .regular),
-                color: AppleUI.label3,
+                color: playerStyle ? PlayerPalette.secondary : AppleUI.label3,
                 minWidth: 0,
                 minHeight: playerStyle ? 44 : 28
             )
@@ -596,7 +596,7 @@ final class PlayerCommentRowView: UIView {
         let reply = PlayerCommentButton(
             text: PlayerCopy.commentReply,
             font: AppleUI.font(AppleUI.Typeface.caption),
-            color: AppleUI.Role.textTertiary,
+            color: playerStyle ? PlayerPalette.secondary : AppleUI.Role.textTertiary,
             minWidth: 44,
             minHeight: playerStyle ? 44 : 32
         )
