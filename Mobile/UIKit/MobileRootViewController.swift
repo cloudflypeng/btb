@@ -14,11 +14,12 @@ final class MobileUIShell {
     func presentPlayer(_ video: VideoItem) {
         guard let root, !root.isShowingPlayer else { return }
         let player = MobilePlayerViewController(video: video, model: model)
-        player.modalPresentationStyle = .fullScreen
+        guard let nav = root.selectedViewController as? UINavigationController else { return }
+        player.hidesBottomBarWhenPushed = nav.viewControllers.count == 1
         player.onClose = { [weak self] in
             self?.legacyRouter.isPlayerPresented = false
         }
-        root.present(player, animated: true)
+        nav.pushViewController(player, animated: true)
     }
 
     /// 打开登录页（UIKit 版）。
@@ -60,7 +61,7 @@ final class MobileRootViewController: UITabBarController {
     private var legacyTabBarHidden = false
 
     var isShowingPlayer: Bool {
-        presentedViewController is MobilePlayerViewController
+        (selectedViewController as? UINavigationController)?.topViewController is MobilePlayerViewController
     }
 
     /// 供首页等子页切 Tab。
@@ -482,8 +483,47 @@ final class MobileRootViewController: UITabBarController {
 }
 
 extension MobileRootViewController: UINavigationControllerDelegate {
+    func navigationController(_ navigationController: UINavigationController, animationControllerFor operation: UINavigationController.Operation, from fromVC: UIViewController, to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        guard operation == .pop, let driver = (fromVC as? MobilePlayerViewController)?.returnDriver else { return nil }
+        return PlayerReturnAnimation(driver)
+    }
+
+    func navigationController(_ navigationController: UINavigationController, interactionControllerFor animationController: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
+        (animationController as? PlayerReturnAnimation)?.driver
+    }
+
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         updateTabBarVisibility()
     }
 }
 
+
+
+@MainActor
+private final class PlayerReturnAnimation: NSObject, UIViewControllerAnimatedTransitioning {
+    let driver: UIPercentDrivenInteractiveTransition
+    init(_ driver: UIPercentDrivenInteractiveTransition) { self.driver = driver }
+    func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval { 0.32 }
+    func animateTransition(using context: UIViewControllerContextTransitioning) {
+        guard let front = context.view(forKey: .from), let back = context.view(forKey: .to), let target = context.viewController(forKey: .to) else { context.completeTransition(false); return }
+        let width = context.containerView.bounds.width
+        back.frame = context.finalFrame(for: target)
+        context.containerView.insertSubview(back, belowSubview: front)
+        let shade = UIView(frame: back.bounds)
+        shade.backgroundColor = .black
+        shade.alpha = 0.18
+        back.addSubview(shade)
+        if !UIAccessibility.isReduceMotionEnabled { back.transform = CGAffineTransform(translationX: -width * 0.25, y: 0) }
+        UIView.animate(withDuration: transitionDuration(using: context), delay: 0, options: .curveLinear) {
+            front.transform = CGAffineTransform(translationX: width, y: 0)
+            back.transform = .identity
+            shade.alpha = 0
+        } completion: { _ in
+            let completed = !context.transitionWasCancelled
+            shade.removeFromSuperview()
+            back.transform = .identity
+            context.completeTransition(completed)
+            front.transform = .identity
+        }
+    }
+}

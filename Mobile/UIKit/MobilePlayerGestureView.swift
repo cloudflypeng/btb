@@ -146,6 +146,8 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
     private let doubleTap = UITapGestureRecognizer()
     private let longPress = UILongPressGestureRecognizer()
     private let pan = UIPanGestureRecognizer()
+
+    func deferPan(to edge: UIGestureRecognizer) { pan.require(toFail: edge) }
     private let pinch = UIPinchGestureRecognizer()
 
     // MARK: 触摸状态

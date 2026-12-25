@@ -83,7 +83,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private var progressTimer: Timer?
     private var isFinishing = false
     private var loginPresentationScheduled = false
-    private var edgePan: UIPanGestureRecognizer!
+    private weak var playerNavigation: UINavigationController?
+    private lazy var edgePan = UIPanGestureRecognizer(target: self, action: #selector(dragBack(_:)))
+    private var systemEdgeEnabled = true
+    private(set) var returnDriver: UIPercentDrivenInteractiveTransition?
+    private var contentPopEnabled = false
+    private var stopOnExit = true
+    private var previousBarHidden: Bool?
 
     init(video: VideoItem, model: AppModel) {
         self.video = video
@@ -105,6 +111,10 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         // Start unobstructed before metadata or the first decoded frame arrives.
         setOverlayHidden(true)
         buildScrollPanel()
+        edgePan.delegate = self
+        edgePan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(edgePan)
+        gestureView.deferPan(to: edgePan)
         wire()
 
         armPlayback()
@@ -126,13 +136,50 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         NotificationCenter.default.removeObserver(self)
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard let nav = navigationController else { return }
+        if previousBarHidden == nil { previousBarHidden = nav.isNavigationBarHidden }
+        nav.setNavigationBarHidden(true, animated: animated)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         MobileOrientation.shared.setAllowsLandscape(true)
+        guard let nav = navigationController, let pop = nav.interactivePopGestureRecognizer else { return }
+        if playerNavigation == nil {
+            playerNavigation = nav
+            systemEdgeEnabled = pop.isEnabled
+            if #available(iOS 26.0, *) {
+                contentPopEnabled = nav.interactiveContentPopGestureRecognizer?.isEnabled ?? false
+            }
+        }
+        if #available(iOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.isEnabled = false }
+        pop.isEnabled = false
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isMovingFromParent, let hidden = previousBarHidden {
+            navigationController?.setNavigationBarHidden(hidden, animated: animated)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A cancelled interactive pop never disappears. Keep playback, casting
+        // and timers alive until UIKit has committed the navigation change.
+        guard isMovingFromParent || parent == nil else { return }
+        if let pop = playerNavigation?.interactivePopGestureRecognizer {
+            pop.isEnabled = systemEdgeEnabled
+            if #available(iOS 26.0, *) {
+                playerNavigation?.interactiveContentPopGestureRecognizer?.isEnabled = contentPopEnabled
+            }
+        }
+        isFinishing = true
+        if stopOnExit { playback.stop() }
+        model.closeVideo(bvid: video.bvid)
+        onClose?()
         MobileOrientation.shared.setAllowsLandscape(false)
         progressTimer?.invalidate()
         progressTimer = nil
@@ -475,7 +522,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             self.setOverlayHidden(!self.overlayHidden)
         }
         gestureView.onDoubleTap = { [weak self] zone in self?.handleDoubleTap(zone) }
-        gestureView.onEdgeBack = { [weak self] in self?.handleEdgeBack() }
+
         gestureView.onPinch = { [weak self] magnification in self?.handlePinch(magnification) }
 
         hudModel.onChange = { [weak self] in
@@ -484,13 +531,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             let brightness = self.hudModel.videoBrightness
             self.surface.alpha = CGFloat(min(max(brightness, 0), 1))
         }
-
-        // 左缘屏边返回：画面未就绪（加载 / 失败）时也能返回。
-        edgePan = UIPanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
-        edgePan.maximumNumberOfTouches = 1
-        edgePan.cancelsTouchesInView = false
-        edgePan.delegate = self
-        view.addGestureRecognizer(edgePan)
 
         NotificationCenter.default.addObserver(
             self,
@@ -670,7 +710,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         applyVideoState()
     }
 
-    /// 播放器是 fullScreen modal，根控制器的登录 sheet 不会在播放页上弹；
+    /// 播放页在导航栈顶时，根控制器的登录 sheet 不会在播放页上弹；
     /// 这里按 `model.isLoginSheetPresented` 直接弹 / 收登录 sheet。
     private func syncLoginPresentation() {
         if !model.isLoginSheetPresented {
@@ -1393,46 +1433,37 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     // MARK: - 关闭 / 分享 / 更多 / 投屏
 
     /// 左缘返回手势：直接回到上一级。
-    private func handleEdgeBack() {
-        finishDismiss(stopPlayback: true)
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.location(in: view).x <= 20
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard gestureRecognizer === edgePan else { return true }
-        return touch.location(in: view).x <= 20
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        let v = edgePan.velocity(in: view.window)
+        return v.x > abs(v.y) * 1.2 && navigationController?.topViewController === self
+            && navigationController?.transitionCoordinator == nil && presentedViewController == nil && !isFinishing
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === edgePan else { return true }
-        let v = edgePan.velocity(in: view)
-        return v.x > abs(v.y) * 1.2
-    }
-
-    @objc private func handleEdgePan(_ recognizer: UIPanGestureRecognizer) {
-        switch recognizer.state {
-        case .ended:
-            let translation = recognizer.translation(in: view)
-            let velocity = recognizer.velocity(in: view)
-            if translation.x > 60 || velocity.x > 500 {
-                handleEdgeBack()
-            }
-        default:
-            break
+    @objc private func dragBack(_ pan: UIPanGestureRecognizer) {
+        let progress = min(1, max(0, pan.translation(in: view.window).x / max(1, view.bounds.width)))
+        switch pan.state {
+        case .began:
+            let driver = UIPercentDrivenInteractiveTransition()
+            driver.completionCurve = .easeOut
+            returnDriver = driver
+            navigationController?.popViewController(animated: true)
+        case .changed: returnDriver?.update(progress)
+        case .ended, .failed, .cancelled:
+            let finish = pan.state == .ended && (progress >= 0.5 || pan.velocity(in: view.window).x >= 800)
+            if finish { returnDriver?.finish() } else { returnDriver?.cancel() }
+            returnDriver = nil
+        default: break
         }
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool {
-        gestureRecognizer === edgePan || other === edgePan
     }
 
     private func close() {
         // 还在播：交给系统画中画（和旧版一致），能起 PiP 就起。
         if playback.isReady, playback.isPlaying, !playback.didReachEnd {
             if MobilePiPSession.start(playback: playback, video: video) {
-                model.closeVideo(bvid: video.bvid)
                 finishDismiss(stopPlayback: false)
                 return
             }
@@ -1443,13 +1474,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private func finishDismiss(stopPlayback: Bool) {
         guard !isFinishing else { return }
         isFinishing = true
-        progressTimer?.invalidate()
-        progressTimer = nil
-        if stopPlayback { playback.stop() }
-        model.closeVideo(bvid: video.bvid)
-        MobileOrientation.shared.setAllowsLandscape(false)
-        onClose?()
-        dismiss(animated: false)
+        stopOnExit = stopPlayback
+        navigationController?.popViewController(animated: true)
     }
 
     /// 分享：系统 `UIActivityViewController`（不自绘任何行）。
