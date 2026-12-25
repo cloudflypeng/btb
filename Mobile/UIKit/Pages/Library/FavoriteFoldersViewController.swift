@@ -371,6 +371,7 @@ final class FavoriteFolderCardCell: UICollectionViewCell {
 }
 
 /// 骨架单元：175×132 圆角 24 灰块，静态（不做闪烁动画）。
+/// 骨架色统一用 `BiliUI.skeletonFill`（浅 #D1D1D6 / 深 #3A3A3C），与播放详情页骨架同色。
 final class FavoriteFolderSkeletonCell: UICollectionViewCell {
     static let reuseID = "FavoriteFolderSkeletonCell"
 
@@ -378,7 +379,7 @@ final class FavoriteFolderSkeletonCell: UICollectionViewCell {
         super.init(frame: frame)
         let block = UIView()
         block.translatesAutoresizingMaskIntoConstraints = false
-        block.backgroundColor = AppleUI.Role.surface3
+        block.backgroundColor = BiliUI.skeletonFill
         block.layer.cornerRadius = FavoriteFoldersMetrics.bodyRadius
         block.layer.cornerCurve = .continuous
         contentView.addSubview(block)
