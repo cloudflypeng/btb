@@ -92,9 +92,14 @@ enum LoginCopy {
 
 
 /// 调试开关：模拟器上用环境变量 BTB_DEBUG_STATE=empty / error 强制空态或错误态，方便验收截图。
+/// Release 构建里完全失效（不读环境变量），线上无法触发任何调试态。
 enum LandingDebug {
     static var state: String? {
-        ProcessInfo.processInfo.environment["BTB_DEBUG_STATE"]
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["BTB_DEBUG_STATE"]
+        #else
+        return nil
+        #endif
     }
 
     static var forceEmpty: Bool { state == "empty" }
