@@ -83,7 +83,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private var progressTimer: Timer?
     private var isFinishing = false
     private var loginPresentationScheduled = false
-    private var edgePan: UIScreenEdgePanGestureRecognizer!
+    private var edgePan: UIPanGestureRecognizer!
 
     init(video: VideoItem, model: AppModel) {
         self.video = video
@@ -486,8 +486,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         }
 
         // 左缘屏边返回：画面未就绪（加载 / 失败）时也能返回。
-        edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
-        edgePan.edges = .left
+        edgePan = UIPanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
+        edgePan.maximumNumberOfTouches = 1
         edgePan.cancelsTouchesInView = false
         edgePan.delegate = self
         view.addGestureRecognizer(edgePan)
@@ -1397,7 +1397,18 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         finishDismiss(stopPlayback: true)
     }
 
-    @objc private func handleEdgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === edgePan else { return true }
+        return touch.location(in: view).x <= 20
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === edgePan else { return true }
+        let v = edgePan.velocity(in: view)
+        return v.x > abs(v.y) * 1.2
+    }
+
+    @objc private func handleEdgePan(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .ended:
             let translation = recognizer.translation(in: view)
