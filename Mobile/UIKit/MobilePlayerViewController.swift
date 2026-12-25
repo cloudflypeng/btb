@@ -48,6 +48,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private var ownerKey = ""
     private var expanded = false
     private var overlayHidden = false
+    private var hideOverlayAfter: TimeInterval?
     private var portraitHeight: CGFloat = 390
     private var dragStart: CGFloat = 390
     private var videoTop: NSLayoutConstraint!
@@ -469,10 +470,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         gestureView.allowsEdgeDismiss = false
         gestureView.onSingleTap = { [weak self] in
             guard let self else { return }
-            self.overlayHidden.toggle()
-            self.dismissButton.isHidden = self.overlayHidden
-            self.moreButton.isHidden = self.overlayHidden
-            self.setNeedsStatusBarAppearanceUpdate()
+            self.setOverlayHidden(!self.overlayHidden)
         }
         gestureView.onDoubleTap = { [weak self] zone in self?.handleDoubleTap(zone) }
         gestureView.onEdgeBack = { [weak self] in self?.handleEdgeBack() }
@@ -533,7 +531,28 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         RunLoop.main.add(timer, forMode: .common)
     }
 
+    private func setOverlayHidden(_ hidden: Bool) {
+        hideOverlayAfter = nil
+        overlayHidden = hidden
+        dismissButton.isHidden = hidden
+        moreButton.isHidden = hidden
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
     private func tick() {
+        // Wide frames can have captions directly underneath the corner controls.
+        if videoAspect >= 1, playback.isPlaying, playback.isReady, !overlayHidden,
+           !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning,
+           presentedViewController == nil, !isLandscapeMode {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let deadline = hideOverlayAfter {
+                if now >= deadline { setOverlayHidden(true) }
+            } else {
+                hideOverlayAfter = now + 2
+            }
+        } else {
+            hideOverlayAfter = nil
+        }
         updateProgressDisplay()
         detailCard.setPlaying(playback.isPlaying)
     }
@@ -862,6 +881,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         let landscape = view.bounds.width > view.bounds.height
         guard landscape != isLandscapeMode else { return }
         isLandscapeMode = landscape
+        setOverlayHidden(false)
         updatePanel()
         if landscape {
             NSLayoutConstraint.deactivate(portraitConstraints)
