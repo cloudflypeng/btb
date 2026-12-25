@@ -367,6 +367,7 @@ private final class SectionVideoCell: UITableViewCell {
         author.text = video.ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
         author.isHidden = author.text?.isEmpty == true
         author.bindProfile(mid: video.ownerMid, name: video.ownerName, avatarURL: video.ownerFaceURL, bvid: video.bvid)
+        author.bindProfile(mid: video.ownerMid, name: video.ownerName, avatarURL: video.ownerFaceURL, bvid: video.bvid)
         switch section {
         case .hot:
             stat.text = video.viewCount > 0 ? entry.viewText : nil
