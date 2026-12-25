@@ -46,7 +46,7 @@ final class MobileHomeSectionListViewController: UIViewController, UITableViewDe
         table.backgroundColor = .clear
         table.separatorStyle = .none
         table.rowHeight = UITableView.automaticDimension
-        table.estimatedRowHeight = 108
+        table.estimatedRowHeight = 300
         table.cellLayoutMarginsFollowReadableWidth = false
         table.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 2))
         table.register(SectionVideoCell.self, forCellReuseIdentifier: "video")
@@ -156,7 +156,7 @@ final class MobileHomeSectionListViewController: UIViewController, UITableViewDe
     func scrollViewDidScroll(_ scrollView: UIScrollView) { loadIfNearEnd(240) }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        state == .loading ? 6 : state == .videos ? rows.count : 0
+        state == .loading ? 3 : state == .videos ? rows.count : 0
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -263,7 +263,7 @@ private final class SectionVideoCell: UITableViewCell {
         selectedBackgroundView?.backgroundColor = .systemGray5
         cover.placeholderIcon = nil
         cover.backgroundColor = ListColor.placeholder
-        cover.layer.cornerRadius = 12
+        cover.layer.cornerRadius = 16
         contentView.addSubview(cover)
         duration.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         duration.textColor = .white
@@ -276,16 +276,15 @@ private final class SectionVideoCell: UITableViewCell {
         headline.textColor = ListColor.primary
         author.textColor = ListColor.secondary
         stat.textColor = ListColor.secondary
-        stat.textAlignment = .right
+        stat.textAlignment = .left
+        author.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         author.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        metadata.spacing = 8
+        metadata.spacing = 0
         metadata.addArrangedSubview(author)
         metadata.addArrangedSubview(stat)
         column.axis = .vertical
-        column.spacing = 6
+        column.spacing = 5
         column.addArrangedSubview(headline)
-        column.addArrangedSubview(UIView())
-        column.setCustomSpacing(0, after: column.arrangedSubviews[1])
         column.addArrangedSubview(metadata)
         column.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(column)
@@ -294,7 +293,7 @@ private final class SectionVideoCell: UITableViewCell {
             duration.trailingAnchor.constraint(equalTo: cover.trailingAnchor, constant: -5),
             duration.heightAnchor.constraint(equalToConstant: ceil(duration.font.lineHeight) + 4),
             cover.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            column.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -13)
+            column.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -14)
         ])
     }
 
@@ -310,26 +309,26 @@ private final class SectionVideoCell: UITableViewCell {
     func configure(_ entry: MobileHomeEntry?, section: MobileHomeSection, index: Int,
                    width: CGFloat, traits: UITraitCollection) {
         NSLayoutConstraint.deactivate(geometry)
-        let margin: CGFloat = width < 375 ? 16 : 20
+        let margin: CGFloat = 16
         let available = max(1, width - margin * 2)
         let stacked = traits.preferredContentSizeCategory.isAccessibilityCategory
-        let size = stacked ? available : min(168, (available * 0.43).rounded())
+        let size = available
         geometry = [
             cover.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
             cover.widthAnchor.constraint(equalToConstant: size),
             cover.heightAnchor.constraint(equalToConstant: (size * 9 / 16).rounded()),
             column.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
-            column.leadingAnchor.constraint(equalTo: stacked ? cover.leadingAnchor : cover.trailingAnchor, constant: stacked ? 0 : 12),
-            column.topAnchor.constraint(equalTo: stacked ? cover.bottomAnchor : cover.topAnchor, constant: stacked ? 12 : 1),
+            column.leadingAnchor.constraint(equalTo: cover.leadingAnchor),
+            column.topAnchor.constraint(equalTo: cover.bottomAnchor, constant: 10),
             contentView.bottomAnchor.constraint(greaterThanOrEqualTo: cover.bottomAnchor, constant: 10)
         ]
         metadata.axis = stacked ? .vertical : .horizontal
-        let titleFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16, weight: .medium), compatibleWith: traits)
+        let titleFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold), compatibleWith: traits)
         headline.font = titleFont
         headline.numberOfLines = stacked ? 0 : 2
         headline.lineBreakMode = stacked ? .byWordWrapping : .byTruncatingTail
         for label in [author, stat] {
-            label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13), compatibleWith: traits)
+            label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 14), compatibleWith: traits)
             label.numberOfLines = stacked ? 0 : 1
             label.lineBreakMode = stacked ? .byWordWrapping : .byTruncatingTail
         }
@@ -345,6 +344,7 @@ private final class SectionVideoCell: UITableViewCell {
             label.layer.cornerRadius = 5
             label.clipsToBounds = true
         }
+        metadata.isHidden = false
         guard let entry else {
             headline.text = " "
             author.text = " "
@@ -361,7 +361,7 @@ private final class SectionVideoCell: UITableViewCell {
         metadata.alignment = .fill
         let video = entry.video
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = ceil(titleFont.pointSize * 21 / 16)
+        paragraph.minimumLineHeight = ceil(titleFont.pointSize * 23 / 17)
         paragraph.lineBreakMode = headline.lineBreakMode
         headline.attributedText = NSAttributedString(string: video.title, attributes: [.paragraphStyle: paragraph, .font: titleFont])
         author.text = video.ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -370,17 +370,19 @@ private final class SectionVideoCell: UITableViewCell {
         case .hot:
             stat.text = video.viewCount > 0 ? entry.viewText : nil
             if index < 3 {
-                let rank = ShelfRankBadgeView(rank: index + 1)
+                let rank = ShelfRankBadgeView(rank: index + 1, size: 24)
                 cover.addSubview(rank)
                 badge = rank
-                geometry += [rank.topAnchor.constraint(equalTo: cover.topAnchor, constant: 4),
-                             rank.leadingAnchor.constraint(equalTo: cover.leadingAnchor, constant: 4)]
+                geometry += [rank.topAnchor.constraint(equalTo: cover.topAnchor, constant: 10),
+                             rank.leadingAnchor.constraint(equalTo: cover.leadingAnchor, constant: 10)]
             }
         case .follow:
             stat.text = video.publishedAt.map { MobileFormat.relativeTime(Int64($0.timeIntervalSince1970)) }
         case .recommend: stat.text = nil
         }
         stat.isHidden = stat.text?.isEmpty != false
+        metadata.isHidden = author.isHidden && stat.isHidden
+        if !stacked, !author.isHidden, !stat.isHidden { stat.text = " · " + (stat.text ?? "") }
         let time = MobileFormat.durationText(video.durationText)
         let parts = time.components(separatedBy: ":").compactMap { Int($0) }
         if (2...3).contains(parts.count), parts.count == time.components(separatedBy: ":").count,
