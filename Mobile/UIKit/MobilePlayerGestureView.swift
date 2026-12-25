@@ -344,11 +344,20 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
         let translation = recognizer.translation(in: self)
         switch recognizer.state {
         case .began:
-            beginDrag(translation: translation)
+            // UIKit can deliver .began with zero translation. Wait for a real
+            // direction before locking seek vs brightness/volume for this pan.
+            mode = .none
+            didDrag = true
+            fallthrough
         case .changed:
+            if mode == .none {
+                guard max(abs(translation.x), abs(translation.y)) >= 3 else { return }
+                beginDrag(translation: translation)
+            }
             updateDrag(translation: translation)
         case .ended, .cancelled, .failed:
-            endDrag(translation: translation, cancelled: recognizer.state == .cancelled)
+            if mode == .seek && recognizer.state == .ended { updateDrag(translation: translation) }
+            endDrag(translation: translation, cancelled: recognizer.state != .ended)
         default:
             break
         }
@@ -451,7 +460,7 @@ final class MobilePlayerGestureView: UIView, UIGestureRecognizerDelegate {
     private func endDrag(translation: CGPoint, cancelled: Bool) {
         switch mode {
         case .seek:
-            playback?.finishScrub()
+            if cancelled { playback?.isScrubbing = false } else { playback?.finishScrub() }
             hudModel?.clearHUD()
         case .brightness, .volume:
             // 松手保留（不回弹），HUD 300ms 后淡出。
