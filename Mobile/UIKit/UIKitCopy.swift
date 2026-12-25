@@ -99,4 +99,16 @@ enum LandingDebug {
 
     static var forceEmpty: Bool { state == "empty" }
     static var forceError: Bool { state == "error" }
+
+    /// 收藏夹网格页的验收态：
+    /// - `preview`：用本地假数据渲染网格（没有账号时核对卡片版式）；
+    /// - `loading`：强制骨架态；
+    /// - `login`：强制登录门槛页。
+    static var forceFavoritePreview: Bool { state == "preview" }
+    static var forceFavoriteSkeleton: Bool { state == "loading" }
+    static var forceFavoriteLogin: Bool { state == "login" }
+    /// 收藏夹页是否处在调试验收态（此时允许在没有账号时进入收藏夹页）。
+    static var isFavoriteDebugState: Bool {
+        ["preview", "loading", "login", "empty", "error"].contains(state ?? "")
+    }
 }

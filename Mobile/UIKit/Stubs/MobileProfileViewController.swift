@@ -380,13 +380,13 @@ final class MobileProfileViewController: UIViewController {
         let cells: [(String, ProfileGridIconKind, () -> UIViewController)] = [
             ("离线缓存", .offline, { MobileDownloadViewController() }),
             ("历史记录", .history, { MobileHistoryViewController() }),
-            ("我的收藏", .favorites, { MobilePlaylistsViewController() }),
+            ("我的收藏", .favorites, { MobileFavoriteFoldersViewController() }),
             ("稍后再看", .watchLater, { MobileWatchLaterViewController() }),
         ]
         for (title, icon, destination) in cells {
             let cell = ProfileGridCellControl(title: title, icon: icon) { [weak self] in
                 guard let self else { return }
-                if self.model.hasAccount {
+                if self.model.hasAccount || LandingDebug.isFavoriteDebugState {
                     self.push(destination())
                 } else {
                     self.model.presentLogin()
