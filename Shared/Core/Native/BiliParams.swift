@@ -76,6 +76,23 @@ struct BiliParams {
         }
     }
 
+    /// The value as a comma separated list, the way the Go core's `joinList`
+    /// renders one: a string passes through, an array joins its items.
+    func list(_ key: String) -> String {
+        guard let value = raw[key] else { return "" }
+        switch value {
+        case .array(let items):
+            return items
+                .map { BiliParams.scalarString($0) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ",")
+        case .null:
+            return ""
+        default:
+            return BiliParams.scalarString(value)
+        }
+    }
+
     /// The value as an object.
     func object(_ key: String) -> [String: JSONValue]? {
         if case .object(let map) = raw[key] { return map }

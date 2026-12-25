@@ -47,6 +47,7 @@ actor BiliNativeService {
              "msg.unread", "msg.system", "msg.ats", "msg.replies", "msg.likes",
              "reply.list", "reply.replies",
              "fav.folders", "fav.all_folders", "fav.info", "fav.list",
+             "fav.create_folder", "fav.edit_folder", "fav.delete_folder",
              "topic.square", "topic.feed", "topic.detail",
              "article.view", "article.info", "article.rank",
              "player.resolve", "player.progress",
@@ -524,6 +525,12 @@ actor BiliNativeService {
             return try await favBatch(p, adding: true)
         case "fav.remove":
             return try await favBatch(p, adding: false)
+        case "fav.create_folder":
+            return try await createFavoriteFolder(p)
+        case "fav.edit_folder":
+            return try await editFavoriteFolder(p)
+        case "fav.delete_folder":
+            return try await deleteFavoriteFolders(p)
         case "video.triple":
             return try await tripleVideo(p)
         case "video.like":
