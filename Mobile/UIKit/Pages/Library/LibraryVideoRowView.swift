@@ -156,6 +156,7 @@ final class LibraryVideoRowContent: UIView {
             color: AppleUI.label3
         )
         ownerLabel.lineBreakMode = .byTruncatingTail
+        ownerLabel.bindProfile(mid: video.ownerMid, name: video.ownerName, avatarURL: video.ownerFaceURL, bvid: video.bvid)
         ownerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let ownerRow = UIStackView(arrangedSubviews: [person, ownerLabel])

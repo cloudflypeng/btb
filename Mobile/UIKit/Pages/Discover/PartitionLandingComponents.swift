@@ -182,6 +182,7 @@ final class PartitionLandingGridCardView: UIView {
         person.contentMode = .scaleAspectFit
         let ownerLabel = UILabel.bili(video.ownerName, .meta, color: BiliUI.ink3)
         ownerLabel.lineBreakMode = .byTruncatingTail
+        ownerLabel.bindProfile(mid: video.ownerMid, name: video.ownerName, avatarURL: video.ownerFaceURL, bvid: video.bvid)
         let metaStack = UIStackView(arrangedSubviews: [person, ownerLabel, UIView()])
         metaStack.axis = .horizontal
         metaStack.alignment = .center

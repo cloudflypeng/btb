@@ -382,6 +382,7 @@ final class PlayerCommentRowView: UIView {
 
         let avatar = AvatarImageView(url: comment.avatarURL, size: 36)
         addSubview(avatar)
+        avatar.bindProfile(mid: comment.mid, name: comment.author, avatarURL: comment.avatarURL)
 
         let content = UIStackView()
         content.axis = .vertical
@@ -391,12 +392,14 @@ final class PlayerCommentRowView: UIView {
         addSubview(content)
 
         // 头行：昵称 15 Semibold + 时间 13 灰（同行）+ 右侧点赞（图标 + 数字 13 灰）
+        let authorLabel = UILabel(
+            text: comment.author,
+            font: AppleUI.semanticFont(.subheadline, weight: .semibold),
+            color: AppleUI.Role.textPrimary
+        )
+        authorLabel.bindProfile(mid: comment.mid, name: comment.author, avatarURL: comment.avatarURL)
         let header = UIStackView(arrangedSubviews: [
-            UILabel(
-                text: comment.author,
-                font: AppleUI.semanticFont(.subheadline, weight: .semibold),
-                color: AppleUI.Role.textPrimary
-            ),
+            authorLabel,
             UILabel(
                 text: comment.timeText,
                 font: AppleUI.font(AppleUI.Typeface.caption),
@@ -564,16 +567,19 @@ final class PlayerCommentRowView: UIView {
         // 楼中楼：整体缩进 32、头像 28、昵称 13、正文 14（最多两行）。
         let avatar = AvatarImageView(url: reply.avatarURL, size: 28)
         row.addArrangedSubview(avatar)
+        avatar.bindProfile(mid: reply.mid, name: reply.author, avatarURL: reply.avatarURL)
 
         let text = UIStackView()
         text.axis = .vertical
         text.alignment = .fill
         text.spacing = 2
-        text.addArrangedSubview(UILabel(
+        let replyAuthor = UILabel(
             text: reply.author,
             font: AppleUI.font(size: 13, weight: .regular),
             color: AppleUI.Role.textPrimary
-        ))
+        )
+        replyAuthor.bindProfile(mid: reply.mid, name: reply.author, avatarURL: reply.avatarURL)
+        text.addArrangedSubview(replyAuthor)
         text.addArrangedSubview(UILabel(
             text: reply.message,
             font: AppleUI.font(size: 14, weight: .regular),

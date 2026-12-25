@@ -30,7 +30,7 @@ final class PlayerDetailOwnerRow: UIView {
 
     var onToggleFollow: (() -> Void)?
 
-    init(avatarURL: URL?, name: String, followed: Bool) {
+    init(avatarURL: URL?, name: String, followed: Bool, mid: Int64? = nil, bvid: String? = nil) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -44,6 +44,8 @@ final class PlayerDetailOwnerRow: UIView {
         )
         nameLabel.lineBreakMode = .byTruncatingTail
         addSubview(nameLabel)
+        avatar.bindProfile(mid: mid, name: name, avatarURL: avatarURL, bvid: bvid)
+        nameLabel.bindProfile(mid: mid, name: name, avatarURL: avatarURL, bvid: bvid)
 
         followLabel.text = followed ? "已关注" : "+ 关注"
         followLabel.font = AppleUI.font(size: 13, weight: .semibold, textStyle: .footnote)

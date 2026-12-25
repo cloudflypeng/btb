@@ -782,11 +782,12 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         fullTitle.text = title
         stats.text = (expanded ? [plays, bullets, dateText] : [dateText, bullets]).filter { !$0.isEmpty }.joined(separator: " · ")
         stats.isHidden = loading || isDetailFailed
-        let key = "\(avatarURL?.absoluteString ?? "")|\(ownerName)|\(followed)"
+        let key = "\(avatarURL?.absoluteString ?? "")|\(ownerName)|\(followed)|\(detail?.owner?.mid ?? video.ownerMid ?? 0)"
         if ownerKey != key {
             ownerKey = key
             owner.subviews.forEach { $0.removeFromSuperview() }
-            let row = PlayerDetailOwnerRow(avatarURL: avatarURL, name: ownerName, followed: followed)
+            let row = PlayerDetailOwnerRow(avatarURL: avatarURL, name: ownerName, followed: followed,
+                                           mid: detail?.owner?.mid ?? video.ownerMid, bvid: video.bvid)
             row.onToggleFollow = { [weak self] in self?.handleFollowTap() }
             owner.addFilling(row)
         }

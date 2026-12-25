@@ -11,6 +11,7 @@ final class LibraryFollowingRowView: LibraryRowControl {
         layer.cornerCurve = .continuous
 
         let avatar = AvatarImageView(url: up.avatarURL, size: 46)
+        avatar.bindProfile(mid: up.mid, name: up.name, avatarURL: up.avatarURL)
 
         let nameLabel = UILabel(
             text: up.name,
@@ -18,6 +19,7 @@ final class LibraryFollowingRowView: LibraryRowControl {
             color: AppThemeUI.text
         )
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.bindProfile(mid: up.mid, name: up.name, avatarURL: up.avatarURL)
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 

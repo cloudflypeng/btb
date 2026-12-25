@@ -140,6 +140,7 @@ final class SearchVideoRowView: ActionControl {
             color: AppleUI.label3
         )
         upName.lineBreakMode = .byTruncatingTail
+        upName.bindProfile(mid: video.ownerMid, name: video.ownerName, avatarURL: video.ownerFaceURL, bvid: video.bvid)
         let upRow = UIStackView(arrangedSubviews: [upIcon, upName])
         upRow.axis = .horizontal
         upRow.alignment = .center
