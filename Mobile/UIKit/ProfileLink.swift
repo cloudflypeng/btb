@@ -4,26 +4,26 @@ import UIKit
 @MainActor
 private final class ProfileTap: UITapGestureRecognizer {
     let mid: Int64?
-    let name: String
+    let profileName: String
     let avatarURL: URL?
     let bvid: String?
     init(mid: Int64?, name: String, avatarURL: URL?, bvid: String?) {
         self.mid = mid
-        self.name = name
+        self.profileName = name
         self.avatarURL = avatarURL
         self.bvid = bvid
         super.init(target: nil, action: nil)
         addTarget(self, action: #selector(activate))
     }
     @objc private func activate() {
-        view?.openProfile(mid: mid, name: name, avatarURL: avatarURL, bvid: bvid)
+        view?.openProfile(mid: mid, name: profileName, avatarURL: avatarURL, bvid: bvid)
     }
 }
 
 extension UIView {
     func bindProfile(mid: Int64?, name: String, avatarURL: URL? = nil, bvid: String? = nil) {
         for case let old as ProfileTap in gestureRecognizers ?? [] {
-            if old.mid == mid && old.name == name && old.avatarURL == avatarURL && old.bvid == bvid { return }
+            if old.mid == mid && old.profileName == name && old.avatarURL == avatarURL && old.bvid == bvid { return }
             removeGestureRecognizer(old)
             accessibilityTraits.remove(.link)
             accessibilityHint = nil
