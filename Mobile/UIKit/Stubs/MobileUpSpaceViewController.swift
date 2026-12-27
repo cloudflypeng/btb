@@ -6,6 +6,15 @@ final class MobileUpSpaceViewController: LibraryListPageController {
 
     private let route: MobileUPRoute
 
+    /// 每位作者各存一份：连续进入别的作者再返回时，恢复本页自己的资料、投稿和分页。
+    private struct Snapshot {
+        var up: UPProfile?
+        var videos: [VideoItem]
+        var nextPage: Int
+        var hasMore: Bool
+    }
+    private var snapshot: Snapshot?
+
     init(route: MobileUPRoute) {
         self.route = route
         super.init(nibName: nil, bundle: nil)
@@ -18,6 +27,49 @@ final class MobileUpSpaceViewController: LibraryListPageController {
     private var up: UPProfile? {
         if model.activeUP?.mid == route.mid { return model.activeUP }
         return nil
+    }
+
+    /// 无横幅时,头像顶边距返回按钮底边约 24pt(返回按钮底边约 y=106,头像顶 = 130)。
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let hasBanner = up?.topPhotoURL != nil
+        let base = scrollView.adjustedContentInset.top - scrollView.contentInset.top
+        let target: CGFloat = hasBanner ? 0 : min(0, 114 - base)
+        if abs(scrollView.contentInset.top - target) > 0.5 {
+            let atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 1
+            scrollView.contentInset.top = target
+            if atTop { scrollView.contentOffset.y = -scrollView.adjustedContentInset.top }
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        restoreSnapshotIfNeeded()
+        super.viewWillAppear(animated)
+    }
+
+    private func restoreSnapshotIfNeeded() {
+        guard model.activeUPMid != route.mid, let snapshot else { return }
+        model.activeUPMid = route.mid
+        model.activeUP = snapshot.up
+        model.upVideos = snapshot.videos
+        model.upError = nil
+        model.upPager.reset()
+        model.upPager.nextPage = snapshot.nextPage
+        model.upPager.hasMore = snapshot.hasMore
+        if snapshot.up == nil || snapshot.videos.isEmpty {
+            let mid = route.mid
+            Task { [weak self] in await self?.model.loadUP(mid: mid) }
+        }
+    }
+
+    private func saveSnapshot() {
+        guard model.activeUPMid == route.mid, !model.isLoadingUP || !model.upVideos.isEmpty else { return }
+        snapshot = Snapshot(
+            up: model.activeUP,
+            videos: model.upVideos,
+            nextPage: model.upPager.nextPage,
+            hasMore: model.upPager.hasMore
+        )
     }
 
     override func viewDidLoad() {
@@ -35,6 +87,7 @@ final class MobileUpSpaceViewController: LibraryListPageController {
     }
 
     override func currentSignature() -> String {
+        saveSnapshot()
         let upKey: String
         if let up {
             upKey = [

@@ -115,7 +115,7 @@ final class HomeLargeVideoCardView: HomeActionControl {
             color: AppleUI.label2
         )
         subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.isUserInteractionEnabled = false
+        subtitle.bindProfile(mid: entry.video.ownerMid, name: entry.video.ownerName, avatarURL: entry.video.ownerFaceURL, bvid: entry.video.bvid)
 
         addSubview(title)
         addSubview(subtitle)

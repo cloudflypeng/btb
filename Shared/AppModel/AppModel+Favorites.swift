@@ -34,16 +34,11 @@ extension AppModel {
         }
     }
 
-    /// 收藏夹卡片的叠层封面。
-    ///
-    /// 收藏夹列表只带收藏夹自己的一张封面，卡片背后要叠的第二、三层来自
-    /// 收藏夹内第 2、3 条视频，所以在这里按收藏夹并发取一次前几条的封面，
-    /// 取到后缓存，下次进页面不再请求。视频数不足两条的收藏夹不用叠层，
-    /// 也不发请求。
+    /// 优先使用收藏夹自己的封面；没有时才取第一张可用的视频封面，单条也可显示。
     func loadFavoriteFolderPreviews(limit: Int = 3) async {
         guard hasAccount else { return }
         let targets = favoriteFolders.filter { folder in
-            folder.count >= 2 && favoriteFolderPreviews[folder.id] == nil
+            folder.count > 0 && folder.coverURL == nil && favoriteFolderPreviews[folder.id] == nil
         }
         guard !targets.isEmpty else { return }
         await withTaskGroup(of: (Int64, [URL]).self) { group in

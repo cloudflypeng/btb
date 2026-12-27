@@ -2,12 +2,6 @@ import AVFoundation
 import AVKit
 import UIKit
 
-/// 播放详情页（UIKit 版，设计规格 §18）。
-///
-/// 上半固定：自适应比例的视频画面（圆角 20、左右边距 12）+ 两个悬浮圆钮 + 详情卡
-/// （标题 / 元数据 / UP 行 / 进度条 / 5 键控制行）。
-/// 下半唯一滚动区：操作行 → 简介 → 发丝线 → 评论区，底部固定输入条（随键盘上移）。
-/// 相关推荐整块删除，不再请求 `video.related`。
 @MainActor
 final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
@@ -29,8 +23,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private let gestureView = MobilePlayerGestureView()
     private let feedback = MobilePlayerFeedbackView()
     private let failureOverlay = UIView()
-    private let dismissButton = PlayerFloatingCircleButton(systemImage: "chevron.down", accessibilityLabel: "关闭")
-    private let moreButton = PlayerFloatingCircleButton(systemImage: "ellipsis", accessibilityLabel: "更多")
+    private let exitFullscreen = PlayerFloatingCircleButton(systemImage: "arrow.down.right.and.arrow.up.left", accessibilityLabel: "退出全屏")
+
     private let detailCard = PlayerDetailCardView()
 
     private var videoWidthConstraint: NSLayoutConstraint!
@@ -45,7 +39,18 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     // MARK: 下半：滚动区
 
     private let scrollPanel = UIView()
-    private let grabber = UIView()
+    private let header = UIButton(type: .custom)
+    private let countLabel = UILabel()
+    private let arrow = UIImageView()
+    private let fullTitle = UILabel()
+    private let owner = UIView()
+    private let stats = UILabel()
+    private var ownerKey = ""
+    private var expanded = false
+    private var portraitHeight: CGFloat = 390
+    private var dragStart: CGFloat = 390
+    private var videoTop: NSLayoutConstraint!
+    private var cardHeight: NSLayoutConstraint!
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let actionContainer = UIView()
@@ -60,7 +65,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private var actionSignature = ""
     private var descSignature = ""
     private var commentsSignature = ""
-    private var isDescExpanded = false
     private var expandedComments: Set<Int64> = []
     private weak var commentsFooter: InfiniteFooterView?
 
@@ -77,7 +81,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private var progressTimer: Timer?
     private var isFinishing = false
     private var loginPresentationScheduled = false
-    private var edgePan: UIScreenEdgePanGestureRecognizer!
+    private weak var playerNavigation: UINavigationController?
+    private lazy var edgePan = UIPanGestureRecognizer(target: self, action: #selector(dragBack(_:)))
+    private var systemEdgeEnabled = true
+    private(set) var returnDriver: UIPercentDrivenInteractiveTransition?
+    private var contentPopEnabled = false
+    private var stopOnExit = true
+    private var previousBarHidden: Bool?
 
     init(video: VideoItem, model: AppModel) {
         self.video = video
@@ -92,10 +102,15 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = AppleUI.Role.background
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = .black
 
         buildVideoUpper()
         buildScrollPanel()
+        edgePan.delegate = self
+        edgePan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(edgePan)
+        gestureView.deferPan(to: edgePan)
         wire()
 
         armPlayback()
@@ -117,13 +132,50 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         NotificationCenter.default.removeObserver(self)
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard let nav = navigationController else { return }
+        if previousBarHidden == nil { previousBarHidden = nav.isNavigationBarHidden }
+        nav.setNavigationBarHidden(true, animated: animated)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         MobileOrientation.shared.setAllowsLandscape(true)
+        guard let nav = navigationController, let pop = nav.interactivePopGestureRecognizer else { return }
+        if playerNavigation == nil {
+            playerNavigation = nav
+            systemEdgeEnabled = pop.isEnabled
+            if #available(iOS 26.0, *) {
+                contentPopEnabled = nav.interactiveContentPopGestureRecognizer?.isEnabled ?? false
+            }
+        }
+        if #available(iOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.isEnabled = false }
+        pop.isEnabled = false
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isMovingFromParent, let hidden = previousBarHidden {
+            navigationController?.setNavigationBarHidden(hidden, animated: animated)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A cancelled interactive pop never disappears. Keep playback, casting
+        // and timers alive until UIKit has committed the navigation change.
+        guard isMovingFromParent || parent == nil else { return }
+        if let pop = playerNavigation?.interactivePopGestureRecognizer {
+            pop.isEnabled = systemEdgeEnabled
+            if #available(iOS 26.0, *) {
+                playerNavigation?.interactiveContentPopGestureRecognizer?.isEnabled = contentPopEnabled
+            }
+        }
+        isFinishing = true
+        if stopOnExit { playback.stop() }
+        model.closeVideo(bvid: video.bvid)
+        onClose?()
         MobileOrientation.shared.setAllowsLandscape(false)
         progressTimer?.invalidate()
         progressTimer = nil
@@ -137,7 +189,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         }
     }
 
-    override var prefersStatusBarHidden: Bool { isLandscapeMode }
+    override var prefersStatusBarHidden: Bool { isLandscapeMode || videoAspect >= 1 }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { isLandscapeMode }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { MobileOrientation.shared.mask }
 
@@ -170,7 +223,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private func buildVideoUpper() {
         videoContainer.translatesAutoresizingMaskIntoConstraints = false
         videoContainer.backgroundColor = AppleUI.Role.surface3
-        videoContainer.layer.cornerRadius = 20
+        videoContainer.layer.cornerRadius = 0
         videoContainer.layer.cornerCurve = .continuous
         videoContainer.clipsToBounds = true
         view.addSubview(videoContainer)
@@ -207,22 +260,20 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             ])
         }
 
-        dismissButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
-        moreButton.addAction(UIAction { [weak self] _ in self?.handleMoreTap() }, for: .touchUpInside)
-        videoContainer.addSubview(dismissButton)
-        videoContainer.addSubview(moreButton)
+        detailCard.more.addAction(UIAction { [weak self] _ in self?.presentMoreSheet() }, for: .touchUpInside)
+        exitFullscreen.isHidden = true
+        exitFullscreen.addAction(UIAction { [weak self] _ in self?.handleFullscreenTap() }, for: .touchUpInside)
+        videoContainer.addSubview(exitFullscreen)
         NSLayoutConstraint.activate([
-            // 命中区 44，视觉圆 36：圆距画面顶 / 左右各 12。
-            dismissButton.topAnchor.constraint(equalTo: videoContainer.topAnchor, constant: 8),
-            dismissButton.leadingAnchor.constraint(equalTo: videoContainer.leadingAnchor, constant: 8),
-            moreButton.topAnchor.constraint(equalTo: videoContainer.topAnchor, constant: 8),
-            moreButton.trailingAnchor.constraint(equalTo: videoContainer.trailingAnchor, constant: -8),
+            exitFullscreen.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            exitFullscreen.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
         ])
 
+        videoTop = videoContainer.topAnchor.constraint(equalTo: view.topAnchor)
         videoWidthConstraint = videoContainer.widthAnchor.constraint(equalToConstant: 378)
         videoHeightConstraint = videoContainer.heightAnchor.constraint(equalToConstant: 213)
         portraitConstraints = [
-            videoContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            videoTop,
             videoContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             videoWidthConstraint,
             videoHeightConstraint,
@@ -237,7 +288,12 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
 
         detailCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(detailCard)
-        detailCard.onToggleFollow = { [weak self] in self?.handleFollowTap() }
+        detailCard.onExpand = { [weak self] in self?.setExpanded(true) }
+        detailCard.handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(resizeVideo)))
+        detailCard.handle.onAdjust = { [weak self] delta in
+            guard let self else { return }
+            self.adjustHeight(self.videoHeightConstraint.constant + delta)
+        }
         detailCard.onPlayPause = { [weak self] in self?.handlePlayPauseTap() }
         detailCard.onSeekBackward = { [weak self] in self?.handleSeekTap(-10) }
         detailCard.onSeekForward = { [weak self] in self?.handleSeekTap(10) }
@@ -259,14 +315,15 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         }
         progress.onStep = { [weak self] delta in self?.playback.seekBy(delta) }
 
-        // 详情卡（画面下方 12，左右 12）与下半滚动区（与详情卡间距 12，占剩余高度）。
-        let cardTop = detailCard.topAnchor.constraint(equalTo: videoContainer.bottomAnchor, constant: 12)
-        let cardLeading = detailCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12)
-        let cardTrailing = detailCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12)
+        cardHeight = detailCard.heightAnchor.constraint(equalToConstant: 214)
+        cardHeight.isActive = true
+        let cardTop = detailCard.topAnchor.constraint(equalTo: videoContainer.bottomAnchor, constant: 8)
+        let cardLeading = detailCard.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        let cardTrailing = detailCard.trailingAnchor.constraint(equalTo: view.trailingAnchor)
 
         scrollPanel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollPanel)
-        let panelTop = scrollPanel.topAnchor.constraint(equalTo: detailCard.bottomAnchor, constant: 12)
+        let panelTop = scrollPanel.topAnchor.constraint(equalTo: detailCard.bottomAnchor, constant: 8)
         panelTop.priority = .defaultHigh
         let panelLeading = scrollPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor)
         let panelTrailing = scrollPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor)
@@ -279,25 +336,46 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     // MARK: - 下半：滚动区
 
     private func buildScrollPanel() {
-        scrollPanel.backgroundColor = AppleUI.Role.surface2
-        scrollPanel.layer.cornerRadius = 24
+        scrollPanel.backgroundColor = PlayerPalette.surface
+        scrollPanel.layer.cornerRadius = 42
         scrollPanel.layer.cornerCurve = .continuous
         scrollPanel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         scrollPanel.clipsToBounds = true
 
-        // grabber 36×4，居中，12pt 高。
-        let grabberArea = UIView()
-        grabberArea.translatesAutoresizingMaskIntoConstraints = false
-        scrollPanel.addSubview(grabberArea)
-        grabber.translatesAutoresizingMaskIntoConstraints = false
-        grabber.backgroundColor = AppleUI.Role.textTertiary
-        grabber.layer.cornerRadius = 2
-        grabber.layer.cornerCurve = .continuous
-        grabberArea.addSubview(grabber)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.accessibilityIdentifier = "player.toggle"
+        header.addAction(UIAction { [weak self] _ in self?.togglePanel() }, for: .touchUpInside)
+        scrollPanel.addSubview(header)
+        let heading = UILabel(text: "简介", font: .systemFont(ofSize: 18, weight: .semibold), color: .white)
+        countLabel.font = .systemFont(ofSize: 14)
+        countLabel.textColor = PlayerPalette.secondary
+        arrow.contentMode = .center
+        arrow.backgroundColor = PlayerPalette.control
+        arrow.layer.cornerRadius = 16
+        arrow.tintColor = .white
+        for item in [heading, countLabel, arrow] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(item)
+        }
+        NSLayoutConstraint.activate([
+            heading.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 22),
+            heading.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            countLabel.leadingAnchor.constraint(equalTo: heading.trailingAnchor, constant: 14),
+            countLabel.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
+            arrow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -20),
+            arrow.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
+            arrow.widthAnchor.constraint(equalToConstant: 32),
+            arrow.heightAnchor.constraint(equalToConstant: 32),
+        ])
+        for direction: UISwipeGestureRecognizer.Direction in [.up, .down] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(panelSwipe))
+            swipe.direction = direction
+            (direction == .up ? scrollPanel : header).addGestureRecognizer(swipe)
+        }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.backgroundColor = .clear
-        scrollView.alwaysBounceVertical = false
+        scrollView.alwaysBounceVertical = true
         scrollView.showsVerticalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.keyboardDismissMode = .interactive
@@ -305,11 +383,11 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         scrollPanel.addSubview(scrollView)
 
         inputBackground.translatesAutoresizingMaskIntoConstraints = false
-        inputBackground.backgroundColor = AppleUI.Role.background
-        scrollPanel.addSubview(inputBackground)
+        inputBackground.backgroundColor = PlayerPalette.surface
+        view.addSubview(inputBackground)
 
         inputBar.translatesAutoresizingMaskIntoConstraints = false
-        scrollPanel.addSubview(inputBar)
+        view.addSubview(inputBar)
 
         contentStack.axis = .vertical
         contentStack.alignment = .fill
@@ -317,21 +395,15 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(contentStack)
 
-        let scrollTop = scrollView.topAnchor.constraint(equalTo: grabberArea.bottomAnchor)
+        let scrollTop = scrollView.topAnchor.constraint(equalTo: header.bottomAnchor)
         scrollTop.priority = .defaultHigh
         let scrollHeightZero = scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
         scrollHeightZero.priority = .defaultLow
         NSLayoutConstraint.activate([
-            grabberArea.topAnchor.constraint(equalTo: scrollPanel.topAnchor),
-            grabberArea.leadingAnchor.constraint(equalTo: scrollPanel.leadingAnchor),
-            grabberArea.trailingAnchor.constraint(equalTo: scrollPanel.trailingAnchor),
-            grabberArea.heightAnchor.constraint(equalToConstant: 12),
-
-            grabber.centerXAnchor.constraint(equalTo: grabberArea.centerXAnchor),
-            grabber.centerYAnchor.constraint(equalTo: grabberArea.centerYAnchor),
-            grabber.widthAnchor.constraint(equalToConstant: 36),
-            grabber.heightAnchor.constraint(equalToConstant: 4),
-
+            header.topAnchor.constraint(equalTo: scrollPanel.topAnchor),
+            header.leadingAnchor.constraint(equalTo: scrollPanel.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: scrollPanel.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: 64),
             scrollTop,
             scrollHeightZero,
             scrollView.leadingAnchor.constraint(equalTo: scrollPanel.leadingAnchor),
@@ -344,16 +416,16 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
 
-            inputBar.leadingAnchor.constraint(equalTo: scrollPanel.leadingAnchor),
-            inputBar.trailingAnchor.constraint(equalTo: scrollPanel.trailingAnchor),
+            inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            inputBackground.leadingAnchor.constraint(equalTo: scrollPanel.leadingAnchor),
-            inputBackground.trailingAnchor.constraint(equalTo: scrollPanel.trailingAnchor),
+            inputBackground.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            inputBackground.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             inputBackground.topAnchor.constraint(equalTo: inputBar.topAnchor),
-            inputBackground.bottomAnchor.constraint(equalTo: scrollPanel.bottomAnchor),
+            inputBackground.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        inputBarBottom = inputBar.bottomAnchor.constraint(equalTo: scrollPanel.bottomAnchor, constant: 0)
+        inputBarBottom = inputBar.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 0)
         inputBarBottom.isActive = true
 
         // 1) 操作行
@@ -366,11 +438,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         actionStack.spacing = 0
         actionContainer.translatesAutoresizingMaskIntoConstraints = false
         actionContainer.addSubview(actionStack)
+        let actionBottom = actionStack.bottomAnchor.constraint(equalTo: actionContainer.bottomAnchor, constant: -8)
+        actionBottom.priority = UILayoutPriority(999) // Allow UIStackView to collapse this row.
         NSLayoutConstraint.activate([
             actionStack.topAnchor.constraint(equalTo: actionContainer.topAnchor, constant: 12),
             actionStack.leadingAnchor.constraint(equalTo: actionContainer.leadingAnchor, constant: 16),
             actionStack.trailingAnchor.constraint(equalTo: actionContainer.trailingAnchor, constant: -16),
-            actionStack.bottomAnchor.constraint(equalTo: actionContainer.bottomAnchor, constant: -12),
+            actionBottom,
         ])
 
         // 2) 简介（容器，隐藏时折叠不占位）
@@ -397,9 +471,18 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         commentsContainer.alignment = .fill
         commentsContainer.spacing = 8
 
-        contentStack.addArrangedSubview(actionContainer)
+        fullTitle.font = AppleUI.font(size: 19, weight: .semibold, textStyle: .headline)
+        fullTitle.textColor = .white
+        fullTitle.numberOfLines = 0
+        stats.font = .systemFont(ofSize: 13)
+        stats.textColor = PlayerPalette.secondary
+        stats.numberOfLines = 0
+        contentStack.addArrangedSubview(padded(fullTitle, leading: 22, trailing: 22, bottom: 14))
+        contentStack.addArrangedSubview(padded(owner, leading: 22, trailing: 22, bottom: 10))
+        contentStack.addArrangedSubview(padded(stats, leading: 22, trailing: 22, bottom: 10))
         contentStack.addArrangedSubview(descContainer)
         contentStack.addArrangedSubview(hairlineContainer)
+        contentStack.addArrangedSubview(actionContainer)
         contentStack.addArrangedSubview(commentsContainer)
 
         let bottomSpacer = UIView()
@@ -415,13 +498,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             self?.replyTarget = nil
             self?.applyCommentBar()
         }
-        // 未登录胶囊按规格 §18.2 / §13.1：17 品牌粉文字。
-        if let loginButton = inputBar.subviews.compactMap({ $0 as? UIButton }).first(where: {
-            ($0.title(for: .normal) ?? "") == "登录后评论"
-        }) {
-            loginButton.titleLabel?.font = AppleUI.font(size: 17, weight: .regular, textStyle: .body)
-            loginButton.setTitleColor(AppleUI.Role.brand, for: .normal)
-        }
+        inputBar.applyPlayerStyle()
+        updatePanel()
     }
 
     // MARK: - 事件接线
@@ -433,9 +511,12 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         // §18.2：整页不随下拉移动；竖向下滑不做收起。
         gestureView.allowsDismissDrag = false
         gestureView.allowsEdgeDismiss = false
-        gestureView.onSingleTap = nil
+        gestureView.onSingleTap = { [weak self] in
+            guard let self else { return }
+            if self.isLandscapeMode { self.exitFullscreen.isHidden.toggle() }
+        }
         gestureView.onDoubleTap = { [weak self] zone in self?.handleDoubleTap(zone) }
-        gestureView.onEdgeBack = { [weak self] in self?.handleEdgeBack() }
+
         gestureView.onPinch = { [weak self] magnification in self?.handlePinch(magnification) }
 
         hudModel.onChange = { [weak self] in
@@ -444,13 +525,6 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             let brightness = self.hudModel.videoBrightness
             self.surface.alpha = CGFloat(min(max(brightness, 0), 1))
         }
-
-        // 左缘屏边返回：画面未就绪（加载 / 失败）时也能返回。
-        edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
-        edgePan.edges = .left
-        edgePan.cancelsTouchesInView = false
-        edgePan.delegate = self
-        view.addGestureRecognizer(edgePan)
 
         NotificationCenter.default.addObserver(
             self,
@@ -486,9 +560,11 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             await model.loadWatchPage(for: video, force: true)
         }
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        progressTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func tick() {
@@ -607,7 +683,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         applyVideoState()
     }
 
-    /// 播放器是 fullScreen modal，根控制器的登录 sheet 不会在播放页上弹；
+    /// 播放页在导航栈顶时，根控制器的登录 sheet 不会在播放页上弹；
     /// 这里按 `model.isLoginSheetPresented` 直接弹 / 收登录 sheet。
     private func syncLoginPresentation() {
         if !model.isLoginSheetPresented {
@@ -668,6 +744,10 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
               width > 0, height > 0 else { return }
         let ratio = CGFloat(width) / CGFloat(height)
         guard abs(ratio - videoAspect) > 0.001 else { return }
+        applyAspect(ratio)
+    }
+
+    private func applyAspect(_ ratio: CGFloat) {
         videoAspect = ratio
         view.setNeedsLayout()
     }
@@ -681,8 +761,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
               size.width > 1, size.height > 1 else { return }
         let ratio = size.width / size.height
         guard abs(ratio - videoAspect) > 0.001 else { return }
-        videoAspect = ratio
-        view.setNeedsLayout()
+        applyAspect(ratio)
     }
 
     private func refreshDetailCard() {
@@ -698,19 +777,22 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         let avatarURL = MediaURL.normalize(detail?.owner?.face) ?? video.ownerFaceURL
         let ownerName = detail?.owner?.name ?? video.ownerName
         let followed = model.relation?.attention == true
-        detailCard.configure(
-            title: title,
-            upName: upName,
-            viewCount: views,
-            danmakuCount: danmaku,
-            dateText: dateText,
-            avatarURL: avatarURL,
-            ownerName: ownerName,
-            followed: followed,
-            loading: loading,
-            controlsEnabled: controlsEnabled,
-            isPlaying: playback.isPlaying
-        )
+        let plays = "\(MobileFormat.count(views))播放"
+        let bullets = "\(MobileFormat.count(danmaku)) 条弹幕"
+        fullTitle.text = title
+        stats.text = (expanded ? [plays, bullets, dateText] : [dateText, bullets]).filter { !$0.isEmpty }.joined(separator: " · ")
+        stats.isHidden = loading || isDetailFailed
+        let key = "\(avatarURL?.absoluteString ?? "")|\(ownerName)|\(followed)|\(detail?.owner?.mid ?? video.ownerMid ?? 0)"
+        if ownerKey != key {
+            ownerKey = key
+            owner.subviews.forEach { $0.removeFromSuperview() }
+            let row = PlayerDetailOwnerRow(avatarURL: avatarURL, name: ownerName, followed: followed,
+                                           mid: detail?.owner?.mid ?? video.ownerMid, bvid: video.bvid)
+            row.onToggleFollow = { [weak self] in self?.handleFollowTap() }
+            owner.addFilling(row)
+        }
+        detailCard.configure(title: title, subtitle: "\(upName) · \(plays)", loading: loading,
+                             enabled: controlsEnabled, playing: playback.isPlaying)
         updateProgressDisplay()
     }
 
@@ -740,50 +822,102 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         coverView.alpha = playback.isReady ? 0 : 1
     }
 
+    private var maxPortraitHeight: CGFloat {
+        min(494, max(1, view.bounds.height - view.safeAreaInsets.top - 74 - 64 - 160 - CommentPageInputBar.contentHeight - view.safeAreaInsets.bottom))
+    }
+
     private func updateVideoSize() {
         guard !isLandscapeMode else { return }
-        let available = max(view.bounds.width - 24, 1)
-        let ratio = max(videoAspect, 0.1)
-        let desiredHeight = available / ratio
-        // §18.1：Hmax = min(520, 屏高 − 580)，下限 213，给下方滚动区留出空间。
-        let screenHeight = view.window?.bounds.height ?? view.bounds.height
-        let maxHeight = max(213, min(520, screenHeight - 580))
-        let width: CGFloat
-        let height: CGFloat
-        if desiredHeight <= maxHeight {
-            width = available
-            height = desiredHeight
+        let portrait = videoAspect < 1
+        let width = view.bounds.width
+        // Keep embedded text and watermarks below the camera cutout, even while resizing.
+        let top = view.safeAreaInsets.top
+        let available = view.bounds.height - top - 294
+        let limit = expanded && portrait ? min(maxPortraitHeight, portraitHeight) : available
+        let height = max(1, min(width / max(videoAspect, 0.1), limit))
+        videoTop.constant = top
+        videoWidthConstraint.constant = width
+        videoHeightConstraint.constant = height
+        detailCard.setMode(compact: expanded, portrait: portrait)
+        detailCard.handle.accessibilityValue = "\(Int(height)) 点"
+    }
+
+    @objc private func resizeVideo(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began { dragStart = videoHeightConstraint.constant }
+        adjustHeight(dragStart + pan.translation(in: view).y)
+    }
+
+    private func adjustHeight(_ height: CGFloat) {
+        guard expanded, videoAspect < 1 else { return }
+        portraitHeight = min(maxPortraitHeight, max(300, height))
+        updateVideoSize()
+        view.layoutIfNeeded()
+    }
+
+    @objc private func panelSwipe(_ swipe: UISwipeGestureRecognizer) {
+        setExpanded(swipe.direction == .up)
+    }
+
+    private func togglePanel() { setExpanded(!expanded) }
+
+    private func updatePanel() {
+        cardHeight.constant = expanded ? 58 : 214
+        header.accessibilityLabel = expanded ? "收起简介" : "展开简介"
+        arrow.image = UIImage(systemName: expanded ? "chevron.down" : "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10))
+        scrollPanel.gestureRecognizers?.forEach { $0.isEnabled = !expanded }
+        scrollView.isScrollEnabled = expanded
+        inputBackground.isHidden = !expanded || isLandscapeMode
+        inputBar.isHidden = !expanded || isLandscapeMode
+        fullTitle.superview?.isHidden = !expanded
+        owner.superview?.isHidden = !expanded
+        actionContainer.isHidden = !expanded
+    }
+
+    private func setExpanded(_ value: Bool) {
+        guard expanded != value else { return }
+        expanded = value
+        if !value { view.endEditing(true) }
+        scrollView.contentOffset = .zero
+        updatePanel()
+        refreshDetailCard()
+        refreshDescription()
+        refreshComments()
+        pendingContentOffset = .zero
+        updateVideoSize()
+        updateInputBarLayout()
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(with: scrollPanel, duration: 0.18, options: .transitionCrossDissolve) { self.view.layoutIfNeeded() }
         } else {
-            height = maxHeight
-            width = maxHeight * ratio
+            UIView.animate(withDuration: 0.28, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) { self.view.layoutIfNeeded() }
         }
-        if abs(videoWidthConstraint.constant - width) > 0.5 {
-            videoWidthConstraint.constant = width
-        }
-        if abs(videoHeightConstraint.constant - height) > 0.5 {
-            videoHeightConstraint.constant = height
-        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if scrollView.contentOffset.y < -44 { setExpanded(false) }
     }
 
     private func updateOrientationMode() {
         let landscape = view.bounds.width > view.bounds.height
         guard landscape != isLandscapeMode else { return }
         isLandscapeMode = landscape
+        updatePanel()
         if landscape {
             NSLayoutConstraint.deactivate(portraitConstraints)
             NSLayoutConstraint.activate(landscapeConstraints)
             detailCard.isHidden = true
             scrollPanel.isHidden = true
             videoContainer.layer.cornerRadius = 0
-            moreButton.setIcon("arrow.down.right.and.arrow.up.left", accessibilityLabel: "退出全屏")
+            exitFullscreen.isHidden = false
             view.endEditing(true)
         } else {
             NSLayoutConstraint.deactivate(landscapeConstraints)
             NSLayoutConstraint.activate(portraitConstraints)
+            isFill = false
+            surface.isFill = false
             detailCard.isHidden = false
             scrollPanel.isHidden = false
-            videoContainer.layer.cornerRadius = 20
-            moreButton.setIcon("ellipsis", accessibilityLabel: "更多")
+            videoContainer.layer.cornerRadius = 0
+            exitFullscreen.isHidden = true
         }
         setNeedsStatusBarAppearanceUpdate()
         view.setNeedsLayout()
@@ -873,7 +1007,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private func refreshDescription() {
         guard isViewLoaded else { return }
         let text = (detail?.desc ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let signature = "\(text)|\(isDescExpanded)"
+        let signature = "\(text)|\(expanded)"
         guard signature != descSignature else { return }
         let offset = scrollView.contentOffset
         descSignature = signature
@@ -884,22 +1018,14 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             return
         }
         descContainer.isHidden = false
-        let view = PlayerDetailDescView(
-            text: text,
-            expanded: isDescExpanded,
-            showsToggle: text.count > 80
-        )
-        view.onToggleExpand = { [weak self] in
-            guard let self else { return }
-            self.isDescExpanded.toggle()
-            self.refreshDescription()
-        }
+        let view = UILabel(text: text, font: AppleUI.font(size: 15, weight: .regular), color: UIColor(white: 0.85, alpha: 1))
+        view.numberOfLines = expanded ? 0 : 3
         view.translatesAutoresizingMaskIntoConstraints = false
         descContainer.addSubview(view)
         NSLayoutConstraint.activate([
             view.topAnchor.constraint(equalTo: descContainer.topAnchor),
-            view.leadingAnchor.constraint(equalTo: descContainer.leadingAnchor, constant: 16),
-            view.trailingAnchor.constraint(equalTo: descContainer.trailingAnchor, constant: -16),
+            view.leadingAnchor.constraint(equalTo: descContainer.leadingAnchor, constant: 22),
+            view.trailingAnchor.constraint(equalTo: descContainer.trailingAnchor, constant: -22),
             view.bottomAnchor.constraint(equalTo: descContainer.bottomAnchor, constant: -12),
         ])
         pendingContentOffset = offset
@@ -947,7 +1073,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             "\($0.id):\($0.isLiked ? 1 : 0):\($0.likeCount):\($0.replyCount):\($0.message.count)"
         }.joined(separator: ",")
         let signature = [
-            commentKey,
+            commentKey, String(expanded),
             "\(model.commentTotal)",
             "\(model.commentSort)",
             model.hasAccount ? "1" : "0",
@@ -977,6 +1103,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         // 加载中 / 失败不显示「全部 0」；标题行写「全部 ›」不带数字。
         let pendingOrFailed = isLoading || failed || commentWait.phase != .idle
         let showsTotal = resolved && (!model.comments.isEmpty || !pendingOrFailed)
+        countLabel.text = showsTotal ? "评论 \(model.commentTotal)" : "评论"
+        header.accessibilityValue = countLabel.text
         let header = PlayerCommentsHeaderView(
             total: showsTotal ? model.commentTotal : nil,
             sort: model.commentSort
@@ -985,11 +1113,25 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
             Task { await self.model.setCommentSort(sort) }
         }
         header.onOpenAll = { [weak self] in self?.openAllComments() }
-        commentsContainer.addArrangedSubview(padded(header, leading: 16, trailing: 16))
+        if expanded {
+            commentsContainer.addArrangedSubview(padded(header, leading: 22, trailing: 22))
+        } else {
+            let hot = UILabel(text: "热门评论", font: .systemFont(ofSize: 17, weight: .semibold), color: .white)
+            commentsContainer.addArrangedSubview(padded(hot, leading: 22, top: 18, bottom: 10))
+        }
 
-        if !model.comments.isEmpty {
-            commentsContainer.addArrangedSubview(padded(makeCommentsList(), top: 0, bottom: 0))
+        if !expanded, let comment = model.comments.first {
+            let author = UILabel(text: [comment.author, comment.timeText].filter { !$0.isEmpty }.joined(separator: " \u{b7} "),
+                                 font: .systemFont(ofSize: 13), color: PlayerPalette.secondary)
+            let body = UILabel(text: comment.message, font: AppleUI.font(size: 15, weight: .regular), color: .white, lines: 3)
+            commentsContainer.addArrangedSubview(padded(author, leading: 22, trailing: 22))
+            commentsContainer.addArrangedSubview(padded(body, leading: 22, trailing: 22))
+        } else if !model.comments.isEmpty {
+            commentsContainer.addArrangedSubview(padded(makeCommentsList(), leading: 22, trailing: 22))
             commentsContainer.addArrangedSubview(makeCommentsFooter())
+        } else if failed && !isLoading {
+            let retry = FailureStateView(onRetry: { [weak self] in Task { await self?.model.reloadComments() } })
+            commentsContainer.addArrangedSubview(padded(retry, top: 12, bottom: 12))
         } else if resolved && !pendingOrFailed {
             let empty = PlayerCommentEmptyView(title: "还没有评论，来说两句")
             commentsContainer.addArrangedSubview(padded(empty, top: 0, bottom: 0))
@@ -1036,7 +1178,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         let row = PlayerCommentRowView(
             comment: comment,
             isEnabled: model.hasAccount,
-            isExpanded: expandedComments.contains(comment.id)
+            isExpanded: expandedComments.contains(comment.id),
+            playerStyle: true
         )
         row.onToggleExpand = { [weak self] in
             guard let self else { return }
@@ -1073,11 +1216,13 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         wrap.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(content)
+        let bottomEdge = content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -bottom)
+        bottomEdge.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: leading),
             content.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -trailing),
             content.topAnchor.constraint(equalTo: wrap.topAnchor, constant: top),
-            content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -bottom),
+            bottomEdge,
         ])
         return wrap
     }
@@ -1088,7 +1233,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
 
     /// 滚到接近底部时加载下一页。
     private func triggerCommentsLoadMore() {
-        guard let footer = commentsFooter else { return }
+        guard expanded, let footer = commentsFooter else { return }
         let distance = scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height)
         if distance < 240 {
             footer.triggerIfNeeded()
@@ -1186,7 +1331,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         if abs(inputBarBottom.constant - constant) > 0.5 {
             inputBarBottom.constant = constant
         }
-        let inset = CommentPageInputBar.contentHeight + keyboardOverlap + bottomInset
+        let inset = expanded ? CommentPageInputBar.contentHeight + keyboardOverlap + bottomInset : 0
         if abs(scrollView.contentInset.bottom - inset) > 0.5 {
             scrollView.contentInset.bottom = inset
             scrollView.verticalScrollIndicatorInsets.bottom = inset
@@ -1205,7 +1350,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     }
 
     private func handlePinch(_ magnification: CGFloat) {
-        guard playback.isReady else { return }
+        guard playback.isReady, isLandscapeMode else { return }
         let shouldFill = magnification > 1.05 ? true : (magnification < 0.95 ? false : !isFill)
         isFill = shouldFill
         surface.isFill = shouldFill
@@ -1238,12 +1383,10 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         requestOrientation(isLandscapeMode ? .portrait : .landscapeRight)
     }
 
-    private func handleMoreTap() {
-        if isLandscapeMode {
-            requestOrientation(.portrait)
-        } else {
-            presentMoreSheet()
-        }
+    override func accessibilityPerformEscape() -> Bool {
+        guard !isFinishing, presentedViewController == nil, navigationController?.transitionCoordinator == nil else { return false }
+        if isLandscapeMode { requestOrientation(.portrait) } else { close() }
+        return true
     }
 
     private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
@@ -1255,35 +1398,37 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     // MARK: - 关闭 / 分享 / 更多 / 投屏
 
     /// 左缘返回手势：直接回到上一级。
-    private func handleEdgeBack() {
-        finishDismiss(stopPlayback: true)
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.location(in: view).x <= 20
     }
 
-    @objc private func handleEdgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-        switch recognizer.state {
-        case .ended:
-            let translation = recognizer.translation(in: view)
-            let velocity = recognizer.velocity(in: view)
-            if translation.x > 60 || velocity.x > 500 {
-                handleEdgeBack()
-            }
-        default:
-            break
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        let v = edgePan.velocity(in: view.window)
+        return v.x > abs(v.y) * 1.2 && navigationController?.topViewController === self
+            && navigationController?.transitionCoordinator == nil && presentedViewController == nil && !isFinishing
+    }
+
+    @objc private func dragBack(_ pan: UIPanGestureRecognizer) {
+        let progress = min(1, max(0, pan.translation(in: view.window).x / max(1, view.bounds.width)))
+        switch pan.state {
+        case .began:
+            let driver = UIPercentDrivenInteractiveTransition()
+            driver.completionCurve = .easeOut
+            returnDriver = driver
+            navigationController?.popViewController(animated: true)
+        case .changed: returnDriver?.update(progress)
+        case .ended, .failed, .cancelled:
+            let finish = pan.state == .ended && (progress >= 0.5 || pan.velocity(in: view.window).x >= 800)
+            if finish { returnDriver?.finish() } else { returnDriver?.cancel() }
+            returnDriver = nil
+        default: break
         }
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool {
-        gestureRecognizer === edgePan || other === edgePan
     }
 
     private func close() {
         // 还在播：交给系统画中画（和旧版一致），能起 PiP 就起。
         if playback.isReady, playback.isPlaying, !playback.didReachEnd {
             if MobilePiPSession.start(playback: playback, video: video) {
-                model.closeVideo(bvid: video.bvid)
                 finishDismiss(stopPlayback: false)
                 return
             }
@@ -1294,13 +1439,8 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
     private func finishDismiss(stopPlayback: Bool) {
         guard !isFinishing else { return }
         isFinishing = true
-        progressTimer?.invalidate()
-        progressTimer = nil
-        if stopPlayback { playback.stop() }
-        model.closeVideo(bvid: video.bvid)
-        MobileOrientation.shared.setAllowsLandscape(false)
-        onClose?()
-        dismiss(animated: false)
+        stopOnExit = stopPlayback
+        navigationController?.popViewController(animated: true)
     }
 
     /// 分享：系统 `UIActivityViewController`（不自绘任何行）。
@@ -1320,7 +1460,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
         present(activity, animated: true)
     }
 
-    /// 右上「⋯」：系统 action sheet（取消 / 稍后再看 / 复制链接 / 不感兴趣 / 缓存 / 举报）。
+    /// 控制区「⋯」：系统 action sheet（取消 / 稍后再看 / 复制链接 / 不感兴趣 / 缓存 / 举报）。
     private func presentMoreSheet() {
         guard presentedViewController == nil else { return }
         playback.pause()
@@ -1350,7 +1490,7 @@ final class MobilePlayerViewController: UIViewController, UIScrollViewDelegate, 
 
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = view
-            let rect = moreButton.convert(moreButton.bounds, to: view)
+            let rect = detailCard.more.convert(detailCard.more.bounds, to: view)
             popover.sourceRect = rect
         }
         present(sheet, animated: true)

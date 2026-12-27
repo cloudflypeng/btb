@@ -30,15 +30,7 @@ final class LibraryThumbnailView: UIView {
         addFilling(cover)
 
         let fraction = MobileUIShell.shared.model.playbackProgress.fraction(for: video.bvid)
-        if fraction > 0 {
-            let bar = ResumeProgressBarView(fraction: fraction)
-            addSubview(bar)
-            NSLayoutConstraint.activate([
-                bar.leadingAnchor.constraint(equalTo: leadingAnchor),
-                bar.trailingAnchor.constraint(equalTo: trailingAnchor),
-                bar.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-        }
+        updateProgress(fraction)
 
         if !durationText.isEmpty {
             let badgeView: UIView
@@ -66,6 +58,23 @@ final class LibraryThumbnailView: UIView {
             ])
         } else {
             heightAnchor.constraint(equalTo: widthAnchor, multiplier: 9.0 / 16.0).isActive = true
+        }
+    }
+
+    private var progressBar: ResumeProgressBarView?
+
+    func updateProgress(_ fraction: Double) {
+        progressBar?.removeFromSuperview()
+        progressBar = nil
+        if fraction > 0 {
+            let bar = ResumeProgressBarView(fraction: fraction)
+            progressBar = bar
+            insertSubview(bar, at: 1)
+            NSLayoutConstraint.activate([
+                bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+                bar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
         }
     }
 
@@ -105,6 +114,8 @@ final class LibraryGridDurationBadge: UIView {
 
 /// 视频行内容：缩略图 132×74 圆角 6 + 时长角标 + 继续观看进度条 + 标题 2 行 + UP 名 + 统计行 + 右侧省略号。
 final class LibraryVideoRowContent: UIView {
+    private(set) weak var thumbnail: LibraryThumbnailView?
+
     init(video: VideoItem, showsEllipsis: Bool = true) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -117,6 +128,8 @@ final class LibraryVideoRowContent: UIView {
             fixedWidth: 132,
             fixedHeight: 74
         )
+
+        self.thumbnail = thumbnail
 
         let titleLabel = UILabel(
             text: video.title,
@@ -143,6 +156,7 @@ final class LibraryVideoRowContent: UIView {
             color: AppleUI.label3
         )
         ownerLabel.lineBreakMode = .byTruncatingTail
+        ownerLabel.bindProfile(mid: video.ownerMid, name: video.ownerName, avatarURL: video.ownerFaceURL, bvid: video.bvid)
         ownerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let ownerRow = UIStackView(arrangedSubviews: [person, ownerLabel])
@@ -271,6 +285,7 @@ final class LibraryVideoStatsRow: UIView {
 
 /// 整行可点的视频行：按下降至 0.97 并发 light 触感，按下即预取播放；长按可带菜单与封面预览。
 final class LibraryVideoCell: LibraryRowControl {
+    private(set) weak var content: LibraryVideoRowContent?
     private let video: VideoItem
     private let menuProvider: (() -> UIMenu?)?
 
@@ -284,6 +299,7 @@ final class LibraryVideoCell: LibraryRowControl {
         super.init(pressScale: 0.97, haptic: true, onTap: onTap)
 
         let content = LibraryVideoRowContent(video: video)
+        self.content = content
         content.isUserInteractionEnabled = false
         addFilling(content)
 

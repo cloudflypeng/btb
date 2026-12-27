@@ -166,12 +166,12 @@ final class PlayerCommentsHeaderView: UIView {
         allButton.translatesAutoresizingMaskIntoConstraints = false
         allLabel.translatesAutoresizingMaskIntoConstraints = false
         allLabel.font = AppleUI.Semantic.link
-        allLabel.textColor = AppleUI.Role.link
+        allLabel.textColor = PlayerPalette.secondary
         allLabel.isUserInteractionEnabled = false
         allButton.addSubview(allLabel)
 
         allChevron.translatesAutoresizingMaskIntoConstraints = false
-        allChevron.tintColor = AppleUI.Role.link
+        allChevron.tintColor = PlayerPalette.secondary
         allChevron.contentMode = .center
         allChevron.isUserInteractionEnabled = false
         allButton.addSubview(allChevron)
@@ -372,13 +372,17 @@ final class PlayerCommentRowView: UIView {
         ("其他", 7),
     ]
 
-    init(comment: VideoComment, isEnabled: Bool, isExpanded: Bool) {
+    private let playerStyle: Bool
+
+    init(comment: VideoComment, isEnabled: Bool, isExpanded: Bool, playerStyle: Bool = false) {
+        self.playerStyle = playerStyle
         self.comment = comment
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
         let avatar = AvatarImageView(url: comment.avatarURL, size: 36)
         addSubview(avatar)
+        avatar.bindProfile(mid: comment.mid, name: comment.author, avatarURL: comment.avatarURL)
 
         let content = UIStackView()
         content.axis = .vertical
@@ -388,16 +392,18 @@ final class PlayerCommentRowView: UIView {
         addSubview(content)
 
         // 头行：昵称 15 Semibold + 时间 13 灰（同行）+ 右侧点赞（图标 + 数字 13 灰）
+        let authorLabel = UILabel(
+            text: comment.author,
+            font: AppleUI.semanticFont(.subheadline, weight: .semibold),
+            color: AppleUI.Role.textPrimary
+        )
+        authorLabel.bindProfile(mid: comment.mid, name: comment.author, avatarURL: comment.avatarURL)
         let header = UIStackView(arrangedSubviews: [
-            UILabel(
-                text: comment.author,
-                font: AppleUI.semanticFont(.subheadline, weight: .semibold),
-                color: AppleUI.Role.textPrimary
-            ),
+            authorLabel,
             UILabel(
                 text: comment.timeText,
                 font: AppleUI.font(AppleUI.Typeface.caption),
-                color: AppleUI.Role.textTertiary
+                color: playerStyle ? PlayerPalette.secondary : AppleUI.Role.textTertiary
             ),
         ])
         header.axis = .horizontal
@@ -413,10 +419,10 @@ final class PlayerCommentRowView: UIView {
             ),
             text: MobileFormat.count(comment.likeCount),
             font: AppleUI.font(AppleUI.Typeface.caption, numeric: true),
-            color: comment.isLiked ? AppleUI.Role.brand : AppleUI.Role.textTertiary,
+            color: comment.isLiked ? (playerStyle ? PlayerPalette.accent : AppleUI.Role.brand) : (playerStyle ? PlayerPalette.secondary : AppleUI.Role.textTertiary),
             spacing: 3,
             minWidth: 44,
-            minHeight: 32
+            minHeight: playerStyle ? 44 : 32
         )
         like.onTap = { [weak self] in self?.onLike?() }
         like.isEnabled = isEnabled
@@ -444,10 +450,10 @@ final class PlayerCommentRowView: UIView {
                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)
                 ),
                 font: AppleUI.font(AppleUI.Typeface.meta),
-                color: AppleUI.Role.brand,
+                color: playerStyle ? PlayerPalette.accent : AppleUI.Role.brand,
                 spacing: 4,
                 minWidth: 0,
-                minHeight: 28
+                minHeight: playerStyle ? 44 : 28
             )
             expand.onTap = { [weak self] in self?.onToggleExpand?() }
             expand.accessibilityLabel = isExpanded ? PlayerCopy.commentCollapse : PlayerCopy.commentExpand
@@ -529,9 +535,9 @@ final class PlayerCommentRowView: UIView {
             let all = PlayerCommentButton(
                 text: PlayerCopy.commentRepliesAll(comment.replyCount),
                 font: AppleUI.font(size: 13, weight: .regular),
-                color: AppleUI.label3,
+                color: playerStyle ? PlayerPalette.secondary : AppleUI.label3,
                 minWidth: 0,
-                minHeight: 28
+                minHeight: playerStyle ? 44 : 28
             )
             all.dimsWhenDisabled = false
             all.onTap = { [weak self] in self?.onReply?() }
@@ -561,16 +567,19 @@ final class PlayerCommentRowView: UIView {
         // 楼中楼：整体缩进 32、头像 28、昵称 13、正文 14（最多两行）。
         let avatar = AvatarImageView(url: reply.avatarURL, size: 28)
         row.addArrangedSubview(avatar)
+        avatar.bindProfile(mid: reply.mid, name: reply.author, avatarURL: reply.avatarURL)
 
         let text = UIStackView()
         text.axis = .vertical
         text.alignment = .fill
         text.spacing = 2
-        text.addArrangedSubview(UILabel(
+        let replyAuthor = UILabel(
             text: reply.author,
             font: AppleUI.font(size: 13, weight: .regular),
             color: AppleUI.Role.textPrimary
-        ))
+        )
+        replyAuthor.bindProfile(mid: reply.mid, name: reply.author, avatarURL: reply.avatarURL)
+        text.addArrangedSubview(replyAuthor)
         text.addArrangedSubview(UILabel(
             text: reply.message,
             font: AppleUI.font(size: 14, weight: .regular),
@@ -593,9 +602,9 @@ final class PlayerCommentRowView: UIView {
         let reply = PlayerCommentButton(
             text: PlayerCopy.commentReply,
             font: AppleUI.font(AppleUI.Typeface.caption),
-            color: AppleUI.Role.textTertiary,
+            color: playerStyle ? PlayerPalette.secondary : AppleUI.Role.textTertiary,
             minWidth: 44,
-            minHeight: 32
+            minHeight: playerStyle ? 44 : 32
         )
         reply.onTap = { [weak self] in self?.onReply?() }
         reply.isEnabled = isEnabled
@@ -620,7 +629,7 @@ final class PlayerCommentRowView: UIView {
         more.accessibilityLabel = PlayerCopy.commentMore
         NSLayoutConstraint.activate([
             more.widthAnchor.constraint(equalToConstant: 44),
-            more.heightAnchor.constraint(equalToConstant: 30),
+            more.heightAnchor.constraint(equalToConstant: playerStyle ? 44 : 30),
         ])
         footer.addArrangedSubview(more)
 

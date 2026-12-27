@@ -73,23 +73,35 @@ extension AppModel {
         return (response.data?.list?.vlist ?? []).compactMap(VideoItem.init(userVideo:))
     }
 
+    func invalidateHistoryRequests() {
+        historyGeneration += 1
+        isLoadingHistory = false
+        historyPager.isLoadingMore = false
+    }
+
     func loadHistoryVideos(force: Bool = false) async {
         guard hasAccount else {
+            invalidateHistoryRequests()
             history = []
             historyError = nil
             historyPager.reset()
             return
         }
         guard force || !historyLoaded, !isLoadingHistory else { return }
+        historyGeneration += 1
+        let generation = historyGeneration
         isLoadingHistory = true
         historyError = nil
         historyPager.reset()
         historyCursorMax = 0
         historyCursorViewAt = 0
-        defer { isLoadingHistory = false }
+        defer {
+            if generation == historyGeneration { isLoadingHistory = false }
+        }
 
         do {
             let page = try await fetchHistoryPage(max: 0, viewAt: 0)
+            guard generation == historyGeneration else { return }
             history = page.items
             historyCursorMax = page.nextMax
             historyCursorViewAt = page.nextViewAt
@@ -97,6 +109,7 @@ extension AppModel {
             historyPager.nextPage = 2
             historyPager.hasMore = !page.items.isEmpty && page.nextMax > 0
         } catch {
+            guard generation == historyGeneration else { return }
             historyError = "历史记录加载失败：\(describe(error))"
             historyPager.hasMore = false
         }
@@ -116,20 +129,30 @@ extension AppModel {
 
         historyPager.isLoadingMore = true
         historyPager.failed = false
-        defer { historyPager.isLoadingMore = false }
+        // A refresh, clear or account change invalidates any outstanding page.
+        let generation = historyGeneration
+        defer {
+            if generation == historyGeneration { historyPager.isLoadingMore = false }
+        }
 
         do {
             let page = try await fetchHistoryPage(max: cursorMax, viewAt: cursorViewAt)
+            guard generation == historyGeneration else { return }
+            // A stalled cursor (or a page containing only already-seen rows) must end
+            // pagination; otherwise the footer immediately requests the same page forever.
+            let cursorStalled = page.nextMax <= 0 ||
+                (page.nextMax == cursorMax && page.nextViewAt == cursorViewAt)
+            let added = appendUnique(page.items, to: &history)
             historyCursorMax = page.nextMax
             historyCursorViewAt = page.nextViewAt
-            if page.items.isEmpty {
+            if added == 0 || cursorStalled {
                 historyPager.stop()
                 return
             }
-            _ = appendUnique(page.items, to: &history)
             historyPager.nextPage += 1
             historyPager.hasMore = page.nextMax > 0
         } catch {
+            guard generation == historyGeneration else { return }
             historyPager.failed = true
         }
     }
@@ -182,6 +205,7 @@ extension AppModel {
             $0.bvid == video.bvid && $0.historyKid == video.historyKid
         }
         if history.isEmpty {
+            invalidateHistoryRequests()
             historyPager.stop()
         }
         showToast("已删除这条观看记录")
@@ -196,6 +220,7 @@ extension AppModel {
         guard response.code == 0 else {
             throw BBCoreError.upstream(code: response.code, message: response.message ?? "清空失败")
         }
+        invalidateHistoryRequests()
         history = []
         historyCursorMax = 0
         historyCursorViewAt = 0

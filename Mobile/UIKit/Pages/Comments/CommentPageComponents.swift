@@ -38,6 +38,16 @@ final class CommentPageInputBar: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func applyPlayerStyle() {
+        backgroundColor = PlayerPalette.surface
+        hairline.isHidden = true
+        loginButton.setTitleColor(.white, for: .normal)
+        loginButton.backgroundColor = PlayerPalette.control
+        field.backgroundColor = PlayerPalette.control
+        textField.tintColor = PlayerPalette.accent
+        sendIcon.tintColor = PlayerPalette.accent
+    }
+
     private func build() {
         // 上沿一条发丝线。
         hairline.translatesAutoresizingMaskIntoConstraints = false

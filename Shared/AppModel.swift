@@ -538,6 +538,7 @@ final class AppModel {
     var searchRequest = UUID()
     var searchLoadedTabs: Set<SearchTab> = []
     var searchSuggestTask: Task<Void, Never>?
+    @ObservationIgnored var historyGeneration = 0
     var historyCursorMax = 0
     var historyCursorViewAt = 0
     let feedPageSize = 20

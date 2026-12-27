@@ -6,7 +6,6 @@ import UIKit
 // MARK: - 文案
 
 enum PlayerDetailCopy {
-    /// 相对日期：今天 / 昨天 / N 天前 / M月d日。
     static func relativeDay(_ date: Date?) -> String {
         guard let date else { return "" }
         let calendar = Calendar.current
@@ -25,109 +24,13 @@ enum PlayerDetailCopy {
     }
 }
 
-// MARK: - 数据行
-
-/// 元数据行：「UP 名 · 32.4万播放 · 598 弹幕 · 昨天」。
-///
-/// 数字用等宽数字（monospacedDigit），其余用 13 灰。
-final class PlayerDetailStatsRow: UIView {
-    init(upName: String, viewCount: Int, danmakuCount: Int, dateText: String) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-
-        let stack = UIStackView()
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-
-        let name = UILabel(
-            text: upName.isEmpty ? "UP主" : upName,
-            font: AppleUI.font(AppleUI.Typeface.caption),
-            color: AppleUI.Role.textSecondary
-        )
-        name.lineBreakMode = .byTruncatingTail
-        name.setContentHuggingPriority(.required, for: .horizontal)
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        stack.addArrangedSubview(name)
-
-        if viewCount > 0 {
-            stack.addArrangedSubview(Self.separator())
-            stack.addArrangedSubview(Self.statLabel(number: MobileFormat.count(viewCount), suffix: "播放"))
-        }
-        if danmakuCount > 0 {
-            stack.addArrangedSubview(Self.separator())
-            stack.addArrangedSubview(Self.statLabel(number: MobileFormat.count(danmakuCount), suffix: " 弹幕"))
-        }
-        if !dateText.isEmpty {
-            stack.addArrangedSubview(Self.separator())
-            let date = UILabel(
-                text: dateText,
-                font: AppleUI.font(AppleUI.Typeface.caption),
-                color: AppleUI.Role.textSecondary
-            )
-            date.setContentHuggingPriority(.required, for: .horizontal)
-            date.setContentCompressionResistancePriority(.required, for: .horizontal)
-            stack.addArrangedSubview(date)
-        }
-
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        stack.addArrangedSubview(spacer)
-
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    private static func separator() -> UILabel {
-        let label = UILabel(
-            text: "·",
-            font: AppleUI.font(AppleUI.Typeface.caption),
-            color: AppleUI.Role.textTertiary
-        )
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return label
-    }
-
-    /// 数字（等宽）+ 单位（常规）拼成一段。
-    private static func statLabel(number: String, suffix: String) -> UILabel {
-        let base = AppleUI.font(AppleUI.Typeface.caption)
-        let mono = AppleUI.font(AppleUI.Typeface.caption, numeric: true)
-        let text = NSMutableAttributedString(
-            string: number,
-            attributes: [.font: mono, .foregroundColor: AppleUI.Role.textSecondary]
-        )
-        text.append(NSAttributedString(
-            string: suffix,
-            attributes: [.font: base, .foregroundColor: AppleUI.Role.textSecondary]
-        ))
-        let label = UILabel(text: nil, font: base, color: AppleUI.Role.textSecondary)
-        label.attributedText = text
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return label
-    }
-}
-
-// MARK: - UP 行
-
-/// UP 行：头像 36 + 昵称 15 半粗 + 右侧品牌粉关注胶囊（高 32、圆角 16、13 半粗）。
 final class PlayerDetailOwnerRow: UIView {
     private let followButton = UIButton(type: .system)
     private let followLabel = UILabel()
 
     var onToggleFollow: (() -> Void)?
 
-    init(avatarURL: URL?, name: String, followed: Bool) {
+    init(avatarURL: URL?, name: String, followed: Bool, mid: Int64? = nil, bvid: String? = nil) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -137,21 +40,23 @@ final class PlayerDetailOwnerRow: UIView {
         let nameLabel = UILabel(
             text: name.isEmpty ? "UP主" : name,
             font: AppleUI.semanticFont(.subheadline, weight: .semibold),
-            color: AppleUI.Role.textPrimary
+            color: .white
         )
         nameLabel.lineBreakMode = .byTruncatingTail
         addSubview(nameLabel)
+        avatar.bindProfile(mid: mid, name: name, avatarURL: avatarURL, bvid: bvid)
+        nameLabel.bindProfile(mid: mid, name: name, avatarURL: avatarURL, bvid: bvid)
 
-        followLabel.text = followed ? "已关注" : "关注"
+        followLabel.text = followed ? "已关注" : "+ 关注"
         followLabel.font = AppleUI.font(size: 13, weight: .semibold, textStyle: .footnote)
-        followLabel.textColor = followed ? AppleUI.Role.textSecondary : AppleUI.Role.onBrand
+        followLabel.textColor = followed ? AppleUI.Role.textSecondary : .white
         followLabel.textAlignment = .center
         followLabel.isUserInteractionEnabled = false
         followLabel.translatesAutoresizingMaskIntoConstraints = false
         followButton.addSubview(followLabel)
 
         followButton.translatesAutoresizingMaskIntoConstraints = false
-        followButton.backgroundColor = followed ? AppleUI.Role.surface3 : AppleUI.Role.brand
+        followButton.backgroundColor = .clear
         followButton.layer.cornerRadius = 16
         followButton.layer.cornerCurve = .continuous
         followButton.clipsToBounds = true
@@ -162,9 +67,9 @@ final class PlayerDetailOwnerRow: UIView {
 
         NSLayoutConstraint.activate([
             avatar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            avatar.topAnchor.constraint(equalTo: topAnchor),
-            avatar.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            avatar.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            heightAnchor.constraint(equalToConstant: 44),
 
             nameLabel.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10),
             nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -174,7 +79,7 @@ final class PlayerDetailOwnerRow: UIView {
             followLabel.trailingAnchor.constraint(equalTo: followButton.trailingAnchor, constant: -16),
             followLabel.centerYAnchor.constraint(equalTo: followButton.centerYAnchor),
 
-            followButton.heightAnchor.constraint(equalToConstant: 32),
+            followButton.heightAnchor.constraint(equalToConstant: 44),
             followButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
 
             followButton.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -185,65 +90,6 @@ final class PlayerDetailOwnerRow: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-// MARK: - 简介
-
-/// 简介：15 次文字色，最多 4 行 + 品牌粉「展开」14。
-final class PlayerDetailDescView: UIView {
-    private let descLabel = UILabel()
-    private let toggleButton = UIButton(type: .system)
-
-    var onToggleExpand: (() -> Void)?
-
-    init(text: String, expanded: Bool, showsToggle: Bool = true) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-
-        descLabel.text = text
-        descLabel.font = AppleUI.font(AppleUI.Typeface.body)
-        descLabel.textColor = AppleUI.Role.textSecondary
-        descLabel.numberOfLines = expanded ? 0 : 4
-        descLabel.lineBreakMode = .byTruncatingTail
-        descLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(descLabel)
-
-        toggleButton.translatesAutoresizingMaskIntoConstraints = false
-        toggleButton.setTitle(expanded ? "收起" : "展开", for: .normal)
-        toggleButton.titleLabel?.font = AppleUI.font(size: 14, weight: .regular, textStyle: .footnote)
-        toggleButton.setTitleColor(AppleUI.Role.brand, for: .normal)
-        toggleButton.contentHorizontalAlignment = .leading
-        toggleButton.addAction(UIAction { [weak self] _ in self?.onToggleExpand?() }, for: .touchUpInside)
-        toggleButton.accessibilityLabel = expanded ? "收起简介" : "展开简介"
-        toggleButton.isHidden = !showsToggle
-        addSubview(toggleButton)
-
-        NSLayoutConstraint.activate([
-            descLabel.topAnchor.constraint(equalTo: topAnchor),
-            descLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            descLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-            toggleButton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            toggleButton.topAnchor.constraint(equalTo: descLabel.bottomAnchor, constant: 2),
-            toggleButton.heightAnchor.constraint(equalToConstant: 28),
-        ])
-        if showsToggle {
-            NSLayoutConstraint.activate([
-                toggleButton.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                descLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-        }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
-// MARK: - 操作行按钮
-
-/// 操作行里的一个图标按钮：44 圆形底（三级面）+ 18 图标 + 12 标签。
-///
-/// 选中态图标与文字统一转品牌粉（`AppleUI.Role.brand`）；这一行不带数字。
 final class PlayerDetailActionButton: UIButton {
     enum Glyph {
         case symbol(String)
@@ -265,34 +111,33 @@ final class PlayerDetailActionButton: UIButton {
             image.contentMode = .center
             glyphView = image
         case .coin:
-            glyphView = PlayerGlyphView(kind: .coin, color: AppleUI.Role.textPrimary, size: 18)
+            glyphView = PlayerGlyphView(kind: .coin, color: .white, size: 18)
         case .share:
-            glyphView = PlayerGlyphView(kind: .share, color: AppleUI.Role.textPrimary, size: 18)
+            glyphView = PlayerGlyphView(kind: .share, color: .white, size: 18)
         }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let glyphTint = active ? AppleUI.Role.brand : AppleUI.Role.textPrimary
+        let glyphTint = active ? PlayerPalette.accent : .white
         if let image = glyphView as? UIImageView { image.tintColor = glyphTint }
         if let custom = glyphView as? PlayerGlyphView { custom.setColor(glyphTint) }
         glyphView.translatesAutoresizingMaskIntoConstraints = false
 
         circle.translatesAutoresizingMaskIntoConstraints = false
-        circle.backgroundColor = AppleUI.Role.surface3
+        circle.backgroundColor = .clear
         circle.layer.cornerRadius = 22
         circle.layer.cornerCurve = .continuous
         circle.isUserInteractionEnabled = false
         circle.addSubview(glyphView)
-        addSubview(circle)
 
         captionLabel.text = caption
         captionLabel.font = AppleUI.font(AppleUI.Typeface.meta)
-        captionLabel.textColor = active ? AppleUI.Role.brand : AppleUI.Role.textSecondary
+        captionLabel.textColor = active ? PlayerPalette.accent : AppleUI.Role.textSecondary
         captionLabel.textAlignment = .center
         captionLabel.isUserInteractionEnabled = false
 
         let stack = UIStackView(arrangedSubviews: [circle, captionLabel])
-        stack.axis = .vertical
+        stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = 6
         stack.isUserInteractionEnabled = false
@@ -301,8 +146,8 @@ final class PlayerDetailActionButton: UIButton {
 
         NSLayoutConstraint.activate([
             // 按钮与 44 圆同宽：操作行用 equalSpacing 时圆心即等距且贴 16 页边。
-            widthAnchor.constraint(equalToConstant: 44),
-            circle.widthAnchor.constraint(equalToConstant: 44),
+            widthAnchor.constraint(equalToConstant: 58),
+            circle.widthAnchor.constraint(equalToConstant: 18),
             circle.heightAnchor.constraint(equalToConstant: 44),
             glyphView.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
             glyphView.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
@@ -326,7 +171,6 @@ final class PlayerDetailActionButton: UIButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-/// 发丝线分隔。
 final class PlayerDetailSeparator: UIView {
     init(height: CGFloat = 0.5) {
         super.init(frame: .zero)
@@ -340,7 +184,6 @@ final class PlayerDetailSeparator: UIView {
 
 // MARK: - 悬浮圆钮
 
-/// 画面内的悬浮圆钮：视觉 36 圆（systemUltraThinMaterial 材质）、命中区 44、图标 16。
 final class PlayerFloatingCircleButton: UIControl {
     private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let iconView = UIImageView()
@@ -351,13 +194,13 @@ final class PlayerFloatingCircleButton: UIControl {
 
         blurView.translatesAutoresizingMaskIntoConstraints = false
         blurView.isUserInteractionEnabled = false
-        blurView.layer.cornerRadius = 18
+        blurView.layer.cornerRadius = 22
         blurView.layer.cornerCurve = .continuous
         blurView.clipsToBounds = true
         addSubview(blurView)
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.tintColor = AppleUI.Role.textPrimary
+        iconView.tintColor = .white
         iconView.contentMode = .center
         iconView.isUserInteractionEnabled = false
         addSubview(iconView)
@@ -368,8 +211,8 @@ final class PlayerFloatingCircleButton: UIControl {
 
             blurView.centerXAnchor.constraint(equalTo: centerXAnchor),
             blurView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            blurView.widthAnchor.constraint(equalToConstant: 36),
-            blurView.heightAnchor.constraint(equalToConstant: 36),
+            blurView.widthAnchor.constraint(equalToConstant: 44),
+            blurView.heightAnchor.constraint(equalToConstant: 44),
 
             iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -405,17 +248,13 @@ final class PlayerFloatingCircleButton: UIControl {
 
 // MARK: - 进度条
 
-/// 详情卡进度条：4pt 轨道（label3 30%）+ 品牌粉已播 + 12pt 滑块（白描边 2）+ 下方 6pt 两端 12 等宽时间。
 final class PlayerDetailProgressView: UIView {
     var onScrubBegan: (() -> Void)?
     var onScrubChanged: (() -> Void)?
     var onScrubEnded: (() -> Void)?
-    /// 点按轨道直接跳转（0…1 比例）。
     var onSeekFraction: ((Double) -> Void)?
-    /// 无障碍快进 / 快退（秒）。
     var onStep: ((Double) -> Void)?
 
-    /// 拖动中当前的进度时间（秒）。
     var currentScrubTime: Double {
         duration > 0 ? dragFraction * duration : elapsed
     }
@@ -432,7 +271,7 @@ final class PlayerDetailProgressView: UIView {
     private var isScrubbing = false
     private var dragFraction: Double = 0
 
-    private let trackInset: CGFloat = 6
+    private let trackInset: CGFloat = 1
 
     private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan))
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
@@ -448,15 +287,15 @@ final class PlayerDetailProgressView: UIView {
         track.isUserInteractionEnabled = false
         trackArea.addSubview(track)
 
-        played.backgroundColor = AppleUI.Role.brand
+        played.backgroundColor = PlayerPalette.accent
         played.layer.cornerRadius = 2
         played.layer.cornerCurve = .continuous
         played.isUserInteractionEnabled = false
         trackArea.addSubview(played)
 
-        thumb.backgroundColor = AppleUI.Role.brand
-        thumb.layer.cornerRadius = 6
-        thumb.layer.borderWidth = 2
+        thumb.backgroundColor = PlayerPalette.accent
+        thumb.layer.cornerRadius = 7.5
+        thumb.layer.borderWidth = 0
         thumb.layer.borderColor = UIColor.white.cgColor
         thumb.isUserInteractionEnabled = false
         trackArea.addSubview(thumb)
@@ -465,10 +304,10 @@ final class PlayerDetailProgressView: UIView {
         trackArea.isUserInteractionEnabled = false
         addSubview(trackArea)
 
-        let timeFont = AppleUI.font(AppleUI.Typeface.meta, numeric: true)
+        let timeFont = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         for label in [elapsedLabel, durationLabel] {
             label.font = timeFont
-            label.textColor = AppleUI.Role.textSecondary
+            label.textColor = .white
             label.translatesAutoresizingMaskIntoConstraints = false
             label.isAccessibilityElement = false
             addSubview(label)
@@ -479,17 +318,17 @@ final class PlayerDetailProgressView: UIView {
         durationLabel.textAlignment = .right
 
         NSLayoutConstraint.activate([
-            trackArea.topAnchor.constraint(equalTo: topAnchor),
+            trackArea.topAnchor.constraint(equalTo: topAnchor, constant: 23),
             trackArea.leadingAnchor.constraint(equalTo: leadingAnchor),
             trackArea.trailingAnchor.constraint(equalTo: trailingAnchor),
             trackArea.heightAnchor.constraint(equalToConstant: 12),
 
-            elapsedLabel.topAnchor.constraint(equalTo: trackArea.bottomAnchor, constant: 6),
+            elapsedLabel.topAnchor.constraint(equalTo: topAnchor),
             elapsedLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            elapsedLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
-            durationLabel.topAnchor.constraint(equalTo: trackArea.bottomAnchor, constant: 6),
+
+            durationLabel.topAnchor.constraint(equalTo: topAnchor),
             durationLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            durationLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+
         ])
 
         addGestureRecognizer(pan)
@@ -505,7 +344,6 @@ final class PlayerDetailProgressView: UIView {
     override func accessibilityIncrement() { onStep?(10) }
     override func accessibilityDecrement() { onStep?(-10) }
 
-    /// 由 VC 刷新：非拖动状态下的进度。
     func update(elapsed: Double, duration: Double, scrubbing: Bool) {
         self.elapsed = elapsed
         self.duration = duration
@@ -542,7 +380,7 @@ final class PlayerDetailProgressView: UIView {
             width: playedWidth,
             height: trackHeight
         )
-        let thumbSize: CGFloat = 12
+        let thumbSize: CGFloat = 15
         thumb.frame = CGRect(
             x: trackInset + playedWidth - thumbSize / 2,
             y: (area.height - thumbSize) / 2,
@@ -551,7 +389,6 @@ final class PlayerDetailProgressView: UIView {
         )
     }
 
-    /// 触摸点 → 0…1（以 trackArea 的轨道两端为界）。
     private func fraction(at point: CGPoint) -> Double {
         let width = max(trackArea.bounds.width - trackInset * 2, 1)
         let x = min(max(point.x - trackInset, 0), width)
@@ -593,331 +430,158 @@ final class PlayerDetailProgressView: UIView {
     }
 }
 
-// MARK: - 详情卡
+enum PlayerPalette {
+    static let surface = UIColor(white: 22/255, alpha: 1)
+    static let control = UIColor(white: 40/255, alpha: 1)
+    static let secondary = UIColor(white: 170/255, alpha: 1)
+    static let accent = UIColor(red: 1, green: 131/255, blue: 82/255, alpha: 1)
+}
 
-/// 详情卡：画面下方 12、圆角 24、次级面、内边距 16。
-///
-/// 内容：标题 20 Bold 最多 2 行 → 6pt → 元数据 → 10pt → UP 行 → 14pt →
-/// 进度条（4pt 轨道 + 12 滑块 + 6pt 两端时间）→ 12pt → 5 键控制行（高 52）。
-@MainActor
-final class PlayerDetailCardView: UIView {
+final class PlayerResizeHandle: UIView {
+    var onAdjust: ((CGFloat) -> Void)?
+    override func accessibilityIncrement() { onAdjust?(30) }
+    override func accessibilityDecrement() { onAdjust?(-30) }
+}
 
-    var onToggleFollow: (() -> Void)?
+final class PlayerDetailCardView: UIView, AVRoutePickerViewDelegate {
     var onPlayPause: (() -> Void)?
     var onSeekBackward: (() -> Void)?
     var onSeekForward: (() -> Void)?
     var onFullscreen: (() -> Void)?
     var onCastTouch: (() -> Void)?
-
+    var onExpand: (() -> Void)?
     let progressView = PlayerDetailProgressView()
-
-    private let contentStack = UIStackView()
-    private let titleLabel = UILabel()
-    private let statsContainer = UIView()
-    private let ownerContainer = UIView()
-    private let progressContainer = UIStackView()
-    private let skeletonStack = UIStackView()
-    private let controlRow = UIStackView()
-
-    private let routePicker = AVRoutePickerView()
-    private let backButton = UIButton(type: .system)
-    private let playButton = UIButton(type: .system)
-    private let forwardButton = UIButton(type: .system)
-    private let fullscreenButton = UIButton(type: .system)
-
-    private var statsSignature = ""
-    private var ownerSignature = ""
-    private var isPlayingState = false
+    let handle = PlayerResizeHandle()
+    let more = UIButton(type: .system)
+    private let title = UILabel()
+    private let meta = UILabel()
+    private let time = UILabel()
+    private let picker = AVRoutePickerView()
+    private let back = UIButton(type: .system)
+    private let play = UIButton(type: .system)
+    private let forward = UIButton(type: .system)
+    private let fullscreen = UIButton(type: .system)
+    private let skeleton = UIView()
+    private let grip = UIView()
+    private var normal: [UIView] { [title, meta, progressView, picker, back, forward, fullscreen] }
+    private var compact = false
+    private var loading = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = AppleUI.Role.surface2
-        layer.cornerRadius = 24
-        layer.cornerCurve = .continuous
-
-        contentStack.axis = .vertical
-        contentStack.alignment = .fill
-        contentStack.spacing = 0
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(contentStack)
-        NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
-        ])
-
-        buildSkeleton()
-        buildTitle()
-        buildOwnerAndStats()
-        buildProgress()
-        buildControlRow()
-
-        contentStack.addArrangedSubview(skeletonStack)
-        contentStack.addArrangedSubview(titleLabel)
-        contentStack.addArrangedSubview(statsContainer)
-        contentStack.addArrangedSubview(ownerContainer)
-        contentStack.addArrangedSubview(progressContainer)
-        contentStack.addArrangedSubview(controlRow)
-
-        contentStack.setCustomSpacing(12, after: skeletonStack)
-        contentStack.setCustomSpacing(6, after: titleLabel)
-        contentStack.setCustomSpacing(10, after: statsContainer)
-        contentStack.setCustomSpacing(14, after: ownerContainer)
-        contentStack.setCustomSpacing(12, after: progressContainer)
-
-        // 初始为加载态。
-        applyLoading(true)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    // MARK: 构建
-
-    private func buildSkeleton() {
-        skeletonStack.axis = .vertical
-        skeletonStack.alignment = .leading
-        skeletonStack.spacing = 12
-
-        let titleBar = SkeletonBarView(width: 210, height: 20)
-        let metaBar = SkeletonBarView(width: 168, height: 14)
-
-        let ownerRow = UIStackView()
-        ownerRow.axis = .horizontal
-        ownerRow.alignment = .center
-        ownerRow.spacing = 10
-        let circle = SkeletonBlockView(cornerRadius: 18)
-        circle.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        circle.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        let nameBar = SkeletonBarView(width: 108, height: 14)
-        ownerRow.addArrangedSubview(circle)
-        ownerRow.addArrangedSubview(nameBar)
-
-        skeletonStack.addArrangedSubview(titleBar)
-        skeletonStack.addArrangedSubview(metaBar)
-        skeletonStack.addArrangedSubview(ownerRow)
-    }
-
-    private func buildTitle() {
-        titleLabel.numberOfLines = 2
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textAlignment = .left
-        titleLabel.font = AppleUI.font(AppleUI.Typeface.sectionTitle)
-        titleLabel.textColor = AppleUI.Role.textPrimary
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    }
-
-    private func buildOwnerAndStats() {
-        statsContainer.translatesAutoresizingMaskIntoConstraints = false
-        ownerContainer.translatesAutoresizingMaskIntoConstraints = false
-    }
-
-    private func buildProgress() {
-        progressContainer.axis = .vertical
-        progressContainer.alignment = .fill
-        progressContainer.spacing = 0
-        progressContainer.translatesAutoresizingMaskIntoConstraints = false
-        progressContainer.addArrangedSubview(progressView)
-    }
-
-    private func buildControlRow() {
-        controlRow.axis = .horizontal
-        controlRow.alignment = .center
-        controlRow.distribution = .equalSpacing
-        controlRow.translatesAutoresizingMaskIntoConstraints = false
-
-        // 投屏：系统 AVRoutePickerView（44 圆形次级按钮面）。
-        routePicker.translatesAutoresizingMaskIntoConstraints = false
-        routePicker.prioritizesVideoDevices = true
-        routePicker.tintColor = AppleUI.Role.textPrimary
-        routePicker.activeTintColor = AppleUI.Role.brand
-        routePicker.backgroundColor = AppleUI.Role.surface3
-        routePicker.layer.cornerRadius = 22
-        routePicker.layer.cornerCurve = .continuous
-        routePicker.clipsToBounds = true
-        routePicker.isUserInteractionEnabled = true
-        routePicker.accessibilityLabel = "投屏"
-        routePicker.delegate = self
-        routePicker.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        routePicker.heightAnchor.constraint(equalToConstant: 44).isActive = true
-
-        configureCircleButton(
-            backButton,
-            symbol: "gobackward.10",
-            size: 44,
-            background: AppleUI.Role.surface3,
-            tint: AppleUI.Role.textPrimary,
-            accessibilityLabel: "后退 10 秒"
-        )
-        backButton.addAction(UIAction { [weak self] _ in self?.onSeekBackward?() }, for: .touchUpInside)
-
-        configureCircleButton(
-            playButton,
-            symbol: "play.fill",
-            size: 52,
-            background: AppleUI.Role.brand,
-            tint: AppleUI.Role.onBrand,
-            accessibilityLabel: "播放"
-        )
-        playButton.addAction(UIAction { [weak self] _ in self?.onPlayPause?() }, for: .touchUpInside)
-
-        configureCircleButton(
-            forwardButton,
-            symbol: "goforward.10",
-            size: 44,
-            background: AppleUI.Role.surface3,
-            tint: AppleUI.Role.textPrimary,
-            accessibilityLabel: "前进 10 秒"
-        )
-        forwardButton.addAction(UIAction { [weak self] _ in self?.onSeekForward?() }, for: .touchUpInside)
-
-        configureCircleButton(
-            fullscreenButton,
-            symbol: "arrow.up.left.and.arrow.down.right",
-            size: 44,
-            background: AppleUI.Role.surface3,
-            tint: AppleUI.Role.textPrimary,
-            accessibilityLabel: "全屏"
-        )
-        fullscreenButton.addAction(UIAction { [weak self] _ in self?.onFullscreen?() }, for: .touchUpInside)
-
-        for item in [routePicker, backButton, playButton, forwardButton, fullscreenButton] {
-            controlRow.addArrangedSubview(item)
+        backgroundColor = PlayerPalette.surface
+        clipsToBounds = true
+        for item in normal + [play, time, handle, skeleton] { addSubview(item) }
+        progressView.translatesAutoresizingMaskIntoConstraints = true
+        title.font = .systemFont(ofSize: 21, weight: .semibold)
+        title.textAlignment = .center
+        title.textColor = .white
+        title.isUserInteractionEnabled = true
+        title.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expand)))
+        meta.font = .systemFont(ofSize: 15)
+        meta.textColor = PlayerPalette.secondary
+        meta.textAlignment = .center
+        time.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+        time.adjustsFontSizeToFitWidth = true
+        time.textColor = .white
+        more.accessibilityIdentifier = "player.more"
+        more.accessibilityLabel = "更多"
+        more.tintColor = PlayerPalette.secondary
+        more.setImage(UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)), for: .normal)
+        addSubview(more)
+        picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
+        picker.activeTintColor = PlayerPalette.accent
+        picker.accessibilityLabel = "投屏"
+        picker.delegate = self
+        for button in [back, play, forward, fullscreen] {
+            button.tintColor = .white
+            if button !== fullscreen { button.backgroundColor = PlayerPalette.control }
         }
-        controlRow.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        play.accessibilityIdentifier = "player.play"
+        back.setImage(UIImage(systemName: "gobackward.10"), for: .normal)
+        back.accessibilityLabel = "后退 10 秒"
+        forward.setImage(UIImage(systemName: "goforward.10"), for: .normal)
+        forward.accessibilityLabel = "快进 10 秒"
+        fullscreen.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
+        fullscreen.accessibilityLabel = "全屏"
+        play.addAction(UIAction { [weak self] _ in self?.onPlayPause?() }, for: .touchUpInside)
+        back.addAction(UIAction { [weak self] _ in self?.onSeekBackward?() }, for: .touchUpInside)
+        forward.addAction(UIAction { [weak self] _ in self?.onSeekForward?() }, for: .touchUpInside)
+        fullscreen.addAction(UIAction { [weak self] _ in self?.onFullscreen?() }, for: .touchUpInside)
+        handle.isAccessibilityElement = true
+        handle.accessibilityTraits = .adjustable
+        handle.accessibilityLabel = "视频高度"
+        handle.accessibilityIdentifier = "player.resize"
+        grip.backgroundColor = .gray
+        grip.layer.cornerRadius = 2
+        handle.addSubview(grip)
+        for _ in 0..<2 {
+            let bar = UIView()
+            bar.backgroundColor = PlayerPalette.control
+            bar.layer.cornerRadius = 7
+            skeleton.addSubview(bar)
+        }
     }
 
-    private func configureCircleButton(
-        _ button: UIButton,
-        symbol: String,
-        size: CGFloat,
-        background: UIColor,
-        tint: UIColor,
-        accessibilityLabel: String
-    ) {
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setImage(UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)
-        ), for: .normal)
-        button.tintColor = tint
-        button.backgroundColor = background
-        button.layer.cornerRadius = size / 2
-        button.layer.cornerCurve = .continuous
-        button.clipsToBounds = true
-        button.widthAnchor.constraint(equalToConstant: size).isActive = true
-        button.heightAnchor.constraint(equalToConstant: size).isActive = true
-        button.accessibilityLabel = accessibilityLabel
-        button.accessibilityTraits = .button
-        button.applyPlainPressFeedback()
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func expand() { onExpand?() }
+
+    func setMode(compact: Bool, portrait: Bool) {
+        self.compact = compact
+        handle.isHidden = !compact || !portrait
+        time.isHidden = !compact || loading
+        normal.forEach { $0.isHidden = compact || loading }
+        skeleton.isHidden = !loading
+        layer.cornerRadius = compact ? 29 : 44
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // 系统路由控件的内部按钮带自己的无障碍标签（AirPlay），统一成「投屏」。
-        if let button = Self.button(in: routePicker) {
-            button.accessibilityLabel = "投屏"
-        }
+        let w = bounds.width, x = w / 2
+        title.frame = CGRect(x: 56, y: 6, width: w - 112, height: 44)
+        meta.frame = CGRect(x: 56, y: 49, width: w - 112, height: 24)
+        more.frame = CGRect(x: w - 55, y: compact ? 7 : 25, width: 44, height: 44)
+        progressView.frame = CGRect(x: 22, y: 91, width: w - 44, height: 44)
+        picker.frame = CGRect(x: 10, y: 148, width: 44, height: 44)
+        fullscreen.frame = CGRect(x: w - 54, y: 148, width: 44, height: 44)
+        let half = min(52, max(32, x - 116))
+        back.frame = CGRect(x: x - half - 62, y: 143, width: 54, height: 54)
+        forward.frame = CGRect(x: x + half + 8, y: 143, width: 54, height: 54)
+        play.frame = compact ? CGRect(x: w - 115, y: 7, width: 56, height: 44) : CGRect(x: x - half, y: 143, width: half * 2, height: 54)
+        for b in [back, play, forward] { b.layer.cornerRadius = b.bounds.height / 2 }
+        time.frame = CGRect(x: 20, y: 0, width: handle.isHidden ? w - 142 : x - 54, height: 58)
+        handle.frame = CGRect(x: x - 32, y: 0, width: 64, height: 44)
+        grip.frame = CGRect(x: 14, y: 5, width: 36, height: 4)
+        skeleton.frame = bounds
+        skeleton.subviews[0].frame = CGRect(x: x - 100, y: compact ? 20 : 24, width: 200, height: 18)
+        skeleton.subviews[1].frame = CGRect(x: x - 72, y: 54, width: 144, height: 14)
     }
 
-    private static func button(in view: UIView) -> UIButton? {
-        if let button = view as? UIButton { return button }
-        for sub in view.subviews {
-            if let found = button(in: sub) { return found }
-        }
-        return nil
-    }
-
-    // MARK: 配置
-
-    /// 刷新详情卡内容（数据不变时不重建子行）。
-    func configure(
-        title: String,
-        upName: String,
-        viewCount: Int,
-        danmakuCount: Int,
-        dateText: String,
-        avatarURL: URL?,
-        ownerName: String,
-        followed: Bool,
-        loading: Bool,
-        controlsEnabled: Bool,
-        isPlaying: Bool
-    ) {
-        titleLabel.text = title
-
-        let newStatsSignature = "\(upName)|\(viewCount)|\(danmakuCount)|\(dateText)"
-        if newStatsSignature != statsSignature {
-            statsSignature = newStatsSignature
-            replaceContent(of: statsContainer, with: PlayerDetailStatsRow(
-                upName: upName,
-                viewCount: viewCount,
-                danmakuCount: danmakuCount,
-                dateText: dateText
-            ))
-        }
-
-        let newOwnerSignature = "\(avatarURL?.absoluteString ?? "")|\(ownerName)|\(followed)"
-        if newOwnerSignature != ownerSignature {
-            ownerSignature = newOwnerSignature
-            let row = PlayerDetailOwnerRow(avatarURL: avatarURL, name: ownerName, followed: followed)
-            row.onToggleFollow = { [weak self] in self?.onToggleFollow?() }
-            replaceContent(of: ownerContainer, with: row)
-        }
-
-        applyLoading(loading)
-        setControlsEnabled(controlsEnabled)
-        setPlaying(isPlaying)
-    }
-
-    private func replaceContent(of container: UIView, with view: UIView) {
-        container.subviews.forEach { $0.removeFromSuperview() }
-        view.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: container.topAnchor),
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-    }
-
-    private func applyLoading(_ loading: Bool) {
-        skeletonStack.isHidden = !loading
-        titleLabel.isHidden = loading
-        statsContainer.isHidden = loading
-        ownerContainer.isHidden = loading
-        progressContainer.isHidden = loading
-    }
-
-    func setControlsEnabled(_ enabled: Bool) {
-        controlRow.alpha = enabled ? 1 : 0.4
-        controlRow.isUserInteractionEnabled = enabled
+    func configure(title: String, subtitle: String, loading: Bool, enabled: Bool, playing: Bool) {
+        self.title.text = title
+        meta.text = subtitle
+        self.loading = loading
+        skeleton.isHidden = !loading
+        normal.forEach { $0.isHidden = compact || loading }
+        play.isHidden = loading
+        time.isHidden = !compact || loading
+        for control in [back, play, forward, fullscreen] { control.isEnabled = enabled }
+        progressView.isUserInteractionEnabled = enabled
+        setPlaying(playing)
     }
 
     func setPlaying(_ playing: Bool) {
-        guard playing != isPlayingState || playButton.currentImage == nil else { return }
-        isPlayingState = playing
-        playButton.setImage(UIImage(
-            systemName: playing ? "pause.fill" : "play.fill",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
-        ), for: .normal)
-        playButton.accessibilityLabel = playing ? "暂停" : "播放"
+        let label = playing ? "暂停" : "播放"
+        guard play.accessibilityLabel != label else { return }
+        play.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill"), for: .normal)
+        play.accessibilityLabel = label
     }
 
     func updateProgress(elapsed: Double, duration: Double, scrubbing: Bool) {
         progressView.update(elapsed: elapsed, duration: duration, scrubbing: scrubbing)
+        time.text = "\(MobileFormat.clock(elapsed))   /   \(MobileFormat.clock(duration))"
     }
 
-    var routePickerView: AVRoutePickerView { routePicker }
-}
-
-// MARK: - 投屏
-
-extension PlayerDetailCardView: AVRoutePickerViewDelegate {
-    /// 路由选择器弹出前先暂停画面（不遮挡播放画面）。
-    func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
-        onCastTouch?()
-    }
+    func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) { onCastTouch?() }
 }

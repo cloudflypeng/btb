@@ -157,7 +157,7 @@ final class ShelfVideoCardView: UIView {
         addSubview(titleLabel)
 
         metaLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.isUserInteractionEnabled = false
+        metaLabel.bindProfile(mid: entry.video.ownerMid, name: entry.video.ownerName, avatarURL: entry.video.ownerFaceURL, bvid: entry.video.bvid)
         metaLabel.isHidden = !style.showsMeta
         addSubview(metaLabel)
 
@@ -514,7 +514,7 @@ final class HeroSlideView: UIView {
             color: AppleUI.label2
         )
         context.lineBreakMode = .byTruncatingTail
-        context.isUserInteractionEnabled = false
+        context.bindProfile(mid: entry.video.ownerMid, name: entry.video.ownerName, avatarURL: entry.video.ownerFaceURL, bvid: entry.video.bvid)
         addSubview(context)
 
         NSLayoutConstraint.activate([
@@ -962,6 +962,7 @@ final class VideoListRowView: UIView {
         titleLabel.text = entry.video.title
         let owner = entry.video.ownerName.isEmpty ? "未知 UP 主" : entry.video.ownerName
         metaLabel.text = showsViewCount ? "\(owner) · \(entry.viewText)" : owner
+        metaLabel.bindProfile(mid: entry.video.ownerMid, name: entry.video.ownerName, avatarURL: entry.video.ownerFaceURL, bvid: entry.video.bvid)
     }
 }
 

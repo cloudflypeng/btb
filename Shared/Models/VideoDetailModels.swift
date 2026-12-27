@@ -166,6 +166,7 @@ struct ReplyRaw: Decodable {
 }
 
 struct ReplyMember: Decodable {
+    let mid: String?
     let uname: String?
     let avatar: String?
 }
@@ -185,6 +186,7 @@ struct ReplyControl: Decodable {
 struct VideoComment: Identifiable {
     let id: Int64
     let author: String
+    let mid: Int64?
     let avatarURL: URL?
     let message: String
     var likeCount: Int
@@ -200,6 +202,7 @@ struct VideoComment: Identifiable {
         }
         id = raw.rpid ?? Int64(index)
         author = raw.member?.uname ?? "哔哩哔哩用户"
+        mid = raw.member?.mid.flatMap { Int64($0) }
         avatarURL = MediaURL.normalize(raw.member?.avatar)
         self.message = message
         likeCount = max(0, raw.like ?? 0)

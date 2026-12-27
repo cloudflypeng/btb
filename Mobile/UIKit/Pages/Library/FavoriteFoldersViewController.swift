@@ -1,397 +1,151 @@
 import UIKit
+import CoreImage
 
-// MARK: - 规格常量（设计规格 §17）
-
-/// 收藏夹网格的尺寸常量（§17.1 / §17.2 / §17.5）：
-/// 卡宽 175、卡高 132、列距 12、行距 20、左右边距 20；
-/// 叠层向上再露 16（文件夹 tab 16 + 底层封面露头 16）。
-enum FavoriteFoldersMetrics {
-    /// 卡主体宽 175（402pt 屏：20×2 + 175×2 + 12 = 402）。
-    static let cardWidth: CGFloat = 175
-    /// 卡主体高 132（约 4:3）。
-    static let cardHeight: CGFloat = 132
-    /// 列间距 12。
-    static let columnSpacing: CGFloat = 12
-    /// 行间距 20（按卡主体底边算）。
-    static let rowSpacing: CGFloat = 20
-    /// 左右边距 20。
-    static let pageMargin: CGFloat = 20
-
-    /// 文件夹 tab：宽 52、高 16、顶角圆角 12、左边贴卡左边。
-    static let tabWidth: CGFloat = 52
-    static let tabHeight: CGFloat = 16
-    static let tabTopRadius: CGFloat = 12
-    /// 卡主体圆角 24（continuous）。
-    static let bodyRadius: CGFloat = 24
-
-    /// 底层封面：左右各内缩 14、圆角 18、压暗 12%、向上露 16。
-    static let bottomCoverInset: CGFloat = 14
-    static let bottomCoverRadius: CGFloat = 18
-    static let bottomCoverExposure: CGFloat = 16
-    static let bottomCoverDim: CGFloat = 0.12
-
-    /// 中间层封面：左右各内缩 7、圆角 20、压暗 6%、向上露 10。
-    static let middleCoverInset: CGFloat = 7
-    static let middleCoverRadius: CGFloat = 20
-    static let middleCoverExposure: CGFloat = 10
-    static let middleCoverDim: CGFloat = 0.06
-
-    /// 一行卡片的视觉总高：主体 132 + tab 16。
-    static var visualHeight: CGFloat { cardHeight + tabHeight }
-
-    /// 卡片形状路径：主体（圆角 24）+ 左上文件夹 tab（顶角圆角 12）合成一条路径。
-    /// §17.5.2：主体与 tab 合成同一个形状，毛玻璃只用一个 blur。
-    static func shapePath(width: CGFloat = cardWidth, height: CGFloat = visualHeight) -> UIBezierPath {
-        let path = UIBezierPath()
-        // tab：左边 → 顶左圆角 → 顶边 → 顶右圆角 → 右边
-        path.move(to: CGPoint(x: 0, y: tabTopRadius))
-        path.addQuadCurve(
-            to: CGPoint(x: tabTopRadius, y: 0),
-            controlPoint: CGPoint(x: 0, y: 0)
-        )
-        path.addLine(to: CGPoint(x: tabWidth - tabTopRadius, y: 0))
-        path.addQuadCurve(
-            to: CGPoint(x: tabWidth, y: tabTopRadius),
-            controlPoint: CGPoint(x: tabWidth, y: 0)
-        )
-        path.addLine(to: CGPoint(x: tabWidth, y: tabHeight))
-        // 主体：顶边 → 右上圆角 → 右边 → 右下圆角 → 底边 → 左下圆角 → 左边
-        path.addLine(to: CGPoint(x: width - bodyRadius, y: tabHeight))
-        path.addQuadCurve(
-            to: CGPoint(x: width, y: tabHeight + bodyRadius),
-            controlPoint: CGPoint(x: width, y: tabHeight)
-        )
-        path.addLine(to: CGPoint(x: width, y: height - bodyRadius))
-        path.addQuadCurve(
-            to: CGPoint(x: width - bodyRadius, y: height),
-            controlPoint: CGPoint(x: width, y: height)
-        )
-        path.addLine(to: CGPoint(x: bodyRadius, y: height))
-        path.addQuadCurve(
-            to: CGPoint(x: 0, y: height - bodyRadius),
-            controlPoint: CGPoint(x: 0, y: height)
-        )
-        path.addLine(to: CGPoint(x: 0, y: tabTopRadius))
-        path.close()
-        return path
-    }
-
-    /// 形状遮罩：主体 + tab 合成同一个形状（毛玻璃与次级面共用）。
-    static func makeShapeMask() -> CAShapeLayer {
-        let mask = CAShapeLayer()
-        mask.path = shapePath().cgPath
-        return mask
-    }
-}
-
-// MARK: - 收藏夹卡片（§17.2）
-
-/// 收藏夹卡片：从下往上三层（tab 属于前层）。
-/// 1. 底层封面：第 3 条视频封面，向上露 16、内缩 14、圆角 18、压暗 12%。
-/// 2. 中间层封面：第 2 条视频封面，向上露 10、内缩 7、圆角 20、压暗 6%。
-/// 3. 前层毛玻璃：主体 175×132 圆角 24 + 左上文件夹 tab，材质 `systemUltraThinMaterial`
-///    叠蒙色（浅色白 62% / 深色黑 38%），投影黑 12%（浅）/ 黑 45%（深），radius 14、y 8。
-/// 空收藏夹（0 个视频）不用封面：前层换成不透明次级面 + 中央 `folder` 图标 28，
-/// 投影减淡（黑 8% / 黑 25%），tab 保留。
-final class FavoriteFolderCardView: UIView {
-
-    /// 卡片的填充数据。
-    struct Content {
-        var title: String = ""
-        var count: Int = 0
-        var isPrivate: Bool = false
-    }
-
-    private let bottomCover = RemoteImageView()
-    private let middleCover = RemoteImageView()
-    private let shapeView = UIView()
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-    private let tintView = UIView()
-    private let solidView = UIView()
-    private let folderIcon = UIImageView(image: UIImage(systemName: "folder"))
-    private let lockView = UIImageView(image: UIImage(
-        systemName: "lock.fill",
-        withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-    ))
-    private let titleLabel = UILabel(
-        font: AppleUI.Semantic.sectionTitle,
-        color: AppleUI.Role.textPrimary,
-        lines: 1
-    )
-    private let countLabel = UILabel(
-        font: AppleUI.Semantic.meta,
-        color: AppleUI.Role.textSecondary,
-        lines: 1
-    )
-    private let titleRow = UIStackView()
-    private let textStack = UIStackView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        clipsToBounds = false
-
-        // 投影：画在前层容器上，形状由前层内容（主体 + tab 的遮罩）决定，
-        // 所以下面两层封面不带投影。浅色黑 12% / 深色黑 45%，空收藏夹减淡。
-        shapeView.layer.shadowRadius = 14
-        shapeView.layer.shadowOffset = CGSize(width: 0, height: 8)
-        shapeView.layer.shadowOpacity = 1
-
-        // 两层封面（在投影之上、前层之下）。
-        bottomCover.placeholderIcon = nil
-        bottomCover.layer.cornerRadius = FavoriteFoldersMetrics.bottomCoverRadius
-        bottomCover.layer.cornerCurve = .continuous
-        bottomCover.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(bottomCover)
-
-        middleCover.placeholderIcon = nil
-        middleCover.layer.cornerRadius = FavoriteFoldersMetrics.middleCoverRadius
-        middleCover.layer.cornerCurve = .continuous
-        middleCover.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(middleCover)
-
-        // 前层：主体 + tab 合成同一个形状（一条路径），只用一个 blur。
-        shapeView.translatesAutoresizingMaskIntoConstraints = false
-        shapeView.backgroundColor = .clear
-        addSubview(shapeView)
-
-        // 空收藏夹：不透明次级面（浅 #F2F2F2 / 深 #1C1C1E），tab 保留。
-        solidView.translatesAutoresizingMaskIntoConstraints = false
-        solidView.backgroundColor = AppleUI.Role.surface2
-        solidView.layer.mask = FavoriteFoldersMetrics.makeShapeMask()
-        shapeView.addSubview(solidView)
-
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        blurView.layer.mask = FavoriteFoldersMetrics.makeShapeMask()
-        shapeView.addSubview(blurView)
-
-        tintView.translatesAutoresizingMaskIntoConstraints = false
-        tintView.backgroundColor = Self.frontTint
-        blurView.contentView.addSubview(tintView)
-
-        // 空收藏夹：中央 `folder` 图标 28。
-        folderIcon.tintColor = AppleUI.Role.textTertiary
-        folderIcon.contentMode = .scaleAspectFit
-        folderIcon.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(folderIcon)
-
-        // 卡片内容：标题（私密带锁）+ 「N 个视频」。
-        lockView.tintColor = AppleUI.Role.textSecondary
-        lockView.contentMode = .scaleAspectFit
-        lockView.translatesAutoresizingMaskIntoConstraints = false
-        lockView.setContentHuggingPriority(.required, for: .horizontal)
-        lockView.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleRow.axis = .horizontal
-        titleRow.alignment = .center
-        titleRow.spacing = 4
-        titleRow.translatesAutoresizingMaskIntoConstraints = false
-        titleRow.addArrangedSubview(lockView)
-        titleRow.addArrangedSubview(titleLabel)
-
-        textStack.axis = .vertical
-        textStack.alignment = .fill
-        textStack.spacing = 4
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        textStack.addArrangedSubview(titleRow)
-        textStack.addArrangedSubview(countLabel)
-        addSubview(textStack)
-
-        NSLayoutConstraint.activate([
-            lockView.widthAnchor.constraint(equalToConstant: 12),
-            lockView.heightAnchor.constraint(equalToConstant: 12),
-            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            textStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-            folderIcon.centerXAnchor.constraint(equalTo: centerXAnchor),
-            folderIcon.bottomAnchor.constraint(equalTo: textStack.topAnchor, constant: -12),
-            folderIcon.widthAnchor.constraint(equalToConstant: 28),
-            folderIcon.heightAnchor.constraint(equalToConstant: 28),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    /// 前层蒙色：浅色白 62% / 深色黑 38%（下面的封面透出成柔和色块）。
-    private static let frontTint = UIColor.dynamic(
-        light: UIColor.white.withAlphaComponent(0.62),
-        dark: UIColor.black.withAlphaComponent(0.38)
-    )
-    /// 投影：浅色黑 12% / 深色黑 45%。
-    private static let filledShadow = UIColor.dynamic(
-        light: UIColor.black.withAlphaComponent(0.12),
-        dark: UIColor.black.withAlphaComponent(0.45)
-    )
-    /// 空收藏夹投影减淡：浅色黑 8% / 深色黑 25%。
-    private static let emptyShadow = UIColor.dynamic(
-        light: UIColor.black.withAlphaComponent(0.08),
-        dark: UIColor.black.withAlphaComponent(0.25)
-    )
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = bounds.width
-        let height = bounds.height
-        // 卡主体顶边（卡视图自身就是主体区域，叠层往上露）。
-        let bodyTop = height - FavoriteFoldersMetrics.cardHeight
-
-        // 底层封面：内缩 14、向上露 16。
-        bottomCover.frame = CGRect(
-            x: FavoriteFoldersMetrics.bottomCoverInset,
-            y: bodyTop - FavoriteFoldersMetrics.bottomCoverExposure,
-            width: width - FavoriteFoldersMetrics.bottomCoverInset * 2,
-            height: FavoriteFoldersMetrics.cardHeight + FavoriteFoldersMetrics.bottomCoverExposure
-        )
-
-        // 中间层封面：内缩 7、向上露 10。
-        middleCover.frame = CGRect(
-            x: FavoriteFoldersMetrics.middleCoverInset,
-            y: bodyTop - FavoriteFoldersMetrics.middleCoverExposure,
-            width: width - FavoriteFoldersMetrics.middleCoverInset * 2,
-            height: FavoriteFoldersMetrics.cardHeight + FavoriteFoldersMetrics.middleCoverExposure
-        )
-
-        shapeView.frame = CGRect(
-            x: 0,
-            y: bodyTop - FavoriteFoldersMetrics.tabHeight,
-            width: width,
-            height: FavoriteFoldersMetrics.visualHeight
-        )
-        solidView.frame = shapeView.bounds
-        blurView.frame = shapeView.bounds
-        tintView.frame = blurView.contentView.bounds
-    }
-
-    /// 填充卡片内容。`covers` 是收藏夹内前几条视频的封面（0 = 第 1 条）。
-    func configure(with content: Content, covers: [URL], coverPlaceholder: UIColor? = nil) {
-        titleLabel.text = content.title
-        countLabel.text = "\(content.count) 个视频"
-        lockView.isHidden = !content.isPrivate
-
-        // 叠层数量跟着实际视频数走：≥3 条叠两层；2 条只叠 1 层；1 条不叠；0 条不用封面。
-        let isEmpty = content.count == 0
-        let middleIndex = content.count >= 2 ? 1 : nil
-        let bottomIndex = content.count >= 3 ? 2 : nil
-
-        bottomCover.isHidden = bottomIndex == nil
-        middleCover.isHidden = middleIndex == nil
-        bottomCover.setImage(url: bottomIndex.flatMap { covers.indices.contains($0) ? covers[$0] : nil })
-        middleCover.setImage(url: middleIndex.flatMap { covers.indices.contains($0) ? covers[$0] : nil })
-        setDim(bottomCover, alpha: FavoriteFoldersMetrics.bottomCoverDim)
-        setDim(middleCover, alpha: FavoriteFoldersMetrics.middleCoverDim)
-        if let coverPlaceholder {
-            bottomCover.backgroundColor = coverPlaceholder
-            middleCover.backgroundColor = coverPlaceholder
+private enum FolderShape {
+    static func path(_ size: CGSize, front: Bool) -> CGPath {
+        let p = UIBezierPath()
+        func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: CGPoint(x:x,y:y)) }
+        func quad(_ x: CGFloat, _ y: CGFloat, _ a: CGFloat, _ b: CGFloat) {
+            p.addQuadCurve(to: CGPoint(x:x,y:y), controlPoint: CGPoint(x:a,y:b))
         }
-
-        // 空收藏夹：前层换不透明次级面 + 中央 folder 图标，投影减淡。
-        blurView.isHidden = isEmpty
-        solidView.isHidden = !isEmpty
-        folderIcon.isHidden = !isEmpty
-        isEmptyFolder = isEmpty
-        applyShadow()
-
-        isAccessibilityElement = true
-        accessibilityLabel = "\(content.title)，\(content.count) 个视频"
-        accessibilityHint = "打开收藏夹"
-        accessibilityTraits = .button
-    }
-
-    /// 压暗层（黑 12% / 6%）。
-    private func setDim(_ cover: RemoteImageView, alpha: CGFloat) {
-        let dim: UIView
-        if let existing = cover.viewWithTag(Self.dimTag) {
-            dim = existing
+        p.move(to: .init(x:0,y:125))
+        if front {
+            line(0,47); quad(12,35,0,35); line(57,35)
+            p.addCurve(to: .init(x:69,y:40), controlPoint1: .init(x:63,y:35), controlPoint2: .init(x:65,y:36))
+            line(79,49); quad(89,53,83,53); line(162,53); quad(174,65,174,53)
         } else {
-            dim = UIView()
-            dim.tag = Self.dimTag
-            dim.translatesAutoresizingMaskIntoConstraints = false
-            cover.addSubview(dim)
-            NSLayoutConstraint.activate([
-                dim.topAnchor.constraint(equalTo: cover.topAnchor),
-                dim.leadingAnchor.constraint(equalTo: cover.leadingAnchor),
-                dim.trailingAnchor.constraint(equalTo: cover.trailingAnchor),
-                dim.bottomAnchor.constraint(equalTo: cover.bottomAnchor),
-            ])
+            line(0,30); quad(12,18,0,18); line(86,18)
+            p.addCurve(to: .init(x:101,y:12), controlPoint1: .init(x:94,y:18), controlPoint2: .init(x:96,y:16))
+            line(110,4); quad(121,0,115,0); line(162,0); quad(174,12,174,0)
         }
-        dim.backgroundColor = UIColor.black.withAlphaComponent(alpha)
-    }
-
-    private static let dimTag = 9_001
-
-    /// 空收藏夹（投影减淡）。
-    private var isEmptyFolder = false
-
-    /// 投影颜色是动态色，切换浅/深时重取一次。
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-            applyShadow()
-        }
-    }
-
-    private func applyShadow() {
-        let color = isEmptyFolder ? Self.emptyShadow : Self.filledShadow
-        shapeView.layer.shadowColor = color.resolvedColor(with: traitCollection).cgColor
+        line(174,125); quad(162,137,174,137); line(12,137); quad(0,125,0,137); p.close()
+        p.apply(.init(scaleX: size.width/174, y: size.height/137))
+        return p.cgPath
     }
 }
 
-// MARK: - 网格单元
+private actor FolderBlur {
+    static let shared = FolderBlur()
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let cache = NSCache<NSURL, CGImage>()
+    init() { cache.totalCostLimit = 16 * 1024 * 1024 }
+    func render(_ image: CGImage, url: URL) -> CGImage? {
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        guard !Task.isCancelled else { return nil }
+        let source = CIImage(cgImage: image)
+        let radius = min(source.extent.width/174, source.extent.height/137) * 10
+        let output = source.clampedToExtent().applyingGaussianBlur(sigma: radius)
+            .applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:1.16]).cropped(to:source.extent)
+        guard let result = context.createCGImage(output,from:source.extent) else { return nil }
+        cache.setObject(result,forKey:url as NSURL,cost:result.bytesPerRow * result.height)
+        return result
+    }
+}
 
-/// 收藏夹卡片单元。
 final class FavoriteFolderCardCell: UICollectionViewCell {
     static let reuseID = "FavoriteFolderCardCell"
-
-    private let card = FavoriteFolderCardView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        contentView.clipsToBounds = false
-        clipsToBounds = false
-        contentView.addSubview(card)
-        NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
+    private let rear = CALayer(), glass = CALayer(), border = CAShapeLayer()
+    private let rearMask = CAShapeLayer(), glassMask = CAShapeLayer()
+    private let tint = CAGradientLayer()
+    private let title = UILabel(), count = UILabel(), lock = UIImageView()
+    private var url: URL?
+    private var loading: Task<Void,Never>?
+    private static func font(_ traits: UITraitCollection, title: Bool) -> UIFont {
+        UIFontMetrics(forTextStyle: title ? .subheadline : .caption1).scaledFont(for: .systemFont(ofSize:title ? 15 : 12,weight:title ? .semibold : .regular),compatibleWith:traits)
     }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func configure(folder: FavFolder, covers: [URL], coverPlaceholder: UIColor? = nil) {
-        var content = FavoriteFolderCardView.Content()
-        content.title = folder.title
-        content.count = folder.count
-        content.isPrivate = folder.isPrivate
-        card.configure(with: content, covers: covers, coverPlaceholder: coverPlaceholder)
+    static func height(for width: CGFloat, traits: UITraitCollection) -> CGFloat {
+        let textHeight = ceil(font(traits,title:true).lineHeight) + ceil(font(traits,title:false).lineHeight)
+        return max(width * 137/174, textHeight + 24 + width * 53/174)
+    }
+    override init(frame: CGRect) {
+        super.init(frame:frame)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityHint = "打开收藏夹"
+        contentView.layer.shadowOffset = CGSize(width:0,height:9)
+        contentView.layer.shadowRadius = 7
+        rear.mask = rearMask; glass.mask = glassMask
+        for panel in [rear,glass] {
+            panel.contentsGravity = .resizeAspectFill
+            panel.masksToBounds = true
+            contentView.layer.addSublayer(panel)
+        }
+        glass.addSublayer(tint)
+        tint.locations = [0.26,0.51,0.78,1]
+        border.fillColor = nil; border.lineWidth = 1
+        contentView.layer.addSublayer(border)
+        lock.image = UIImage(systemName:"lock.fill",withConfiguration:UIImage.SymbolConfiguration(pointSize:11))
+        lock.contentMode = .scaleAspectFit
+        for label in [title,count] { label.lineBreakMode = .byTruncatingTail; contentView.addSubview(label) }
+        contentView.addSubview(lock)
+        NotificationCenter.default.addObserver(self, selector:#selector(updateAppearance), name:UIAccessibility.reduceTransparencyStatusDidChangeNotification, object:nil)
+        updateAppearance()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous); updateAppearance()
+    }
+    @objc private func updateAppearance() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let color = UIColor(hex:dark ? 0x0D0D10 : 0xFFFFFF)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        rear.backgroundColor = UIColor(hex:dark ? 0x555962 : 0xD8DCE4).cgColor
+        glass.backgroundColor = rear.backgroundColor
+        tint.colors = [dark ? CGFloat(0.29) : 0.17,0.46,0.91,1].map { color.withAlphaComponent(UIAccessibility.isReduceTransparencyEnabled ? 1 : $0).cgColor }
+        border.strokeColor = UIColor.white.withAlphaComponent(dark ? 0.29 : 0.73).cgColor
+        contentView.layer.shadowOpacity = dark ? 0.55 : 0.18
+        CATransaction.commit()
+        title.textColor = dark ? .white : UIColor(hex:0x141415)
+        lock.tintColor = title.textColor
+        count.textColor = UIColor(hex:dark ? 0xC3C3C9 : 0x595960)
+        title.font = Self.font(traitCollection,title:true); count.font = Self.font(traitCollection,title:false)
+        setNeedsLayout()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for panel in [rear,glass,tint,border,rearMask,glassMask] { panel.frame = bounds }
+        rearMask.path = FolderShape.path(bounds.size,front:false)
+        contentView.layer.shadowPath = rearMask.path
+        glassMask.path = FolderShape.path(bounds.size,front:true); border.path = glassMask.path
+        CATransaction.commit()
+        let h = max(16,ceil(count.font.lineHeight)), t = max(20,ceil(title.font.lineHeight))
+        count.frame = CGRect(x:14,y:bounds.height-12-h,width:bounds.width-28,height:h)
+        let x: CGFloat = lock.isHidden ? 14 : 29
+        title.frame = CGRect(x:x,y:count.frame.minY-t-2,width:bounds.width-x-14,height:t)
+        lock.frame = CGRect(x:14,y:title.frame.midY-7,width:11,height:14)
+    }
+    func configure(folder: FavFolder, covers: [URL]) {
+        title.text = folder.title; count.text = "\(folder.count) 个视频"; lock.isHidden = !folder.isPrivate
+        accessibilityLabel = [folder.title,folder.isPrivate ? "私密" : nil,count.text].compactMap{$0}.joined(separator:"，")
+        setNeedsLayout()
+        let next = folder.count > 0 ? (folder.coverURL ?? covers.first) : nil
+        guard url != next else { return }
+        loading?.cancel(); url = next
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        rear.contents = nil; glass.contents = nil
+        CATransaction.commit()
+        guard let next else { return }
+        loading = Task { [weak self] in
+            guard let raw = await BtbImageCache.shared.load(next,pixels:640)?.cgImage, !Task.isCancelled,
+                  let blurred = await FolderBlur.shared.render(raw,url:next), !Task.isCancelled,
+                  let self, self.url == next else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            self.rear.contents = raw; self.glass.contents = blurred
+            CATransaction.commit()
+        }
     }
 }
 
-/// 骨架单元：175×132 圆角 24 灰块，静态（不做闪烁动画）。
-/// 骨架色统一用 `BiliUI.skeletonFill`（浅 #D1D1D6 / 深 #3A3A3C），与播放详情页骨架同色。
 final class FavoriteFolderSkeletonCell: UICollectionViewCell {
     static let reuseID = "FavoriteFolderSkeletonCell"
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        let block = UIView()
-        block.translatesAutoresizingMaskIntoConstraints = false
-        block.backgroundColor = BiliUI.skeletonFill
-        block.layer.cornerRadius = FavoriteFoldersMetrics.bodyRadius
-        block.layer.cornerCurve = .continuous
-        contentView.addSubview(block)
-        NSLayoutConstraint.activate([
-            block.topAnchor.constraint(equalTo: contentView.topAnchor),
-            block.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            block.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            block.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
+    private let shape = CAShapeLayer()
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        contentView.backgroundColor = BiliUI.skeletonFill
+        shape.path = FolderShape.path(bounds.size,front:false)
+        contentView.layer.mask = shape
     }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 // MARK: - 空态 / 失败态（§17.3）
@@ -500,6 +254,31 @@ final class FavoriteFoldersFailureView: UIView {
 
 // MARK: - 收藏夹网格页（§17）
 
+private final class FolderPaper: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func traitCollectionDidChange(_ old: UITraitCollection?) {
+        super.traitCollectionDidChange(old)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: old) { setNeedsDisplay() }
+    }
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for y in stride(from: CGFloat(6), to: bounds.height, by: 12) {
+            let fade = min(1, max(0, (y - 145) / 54))
+            ctx.setFillColor(UIColor(white: dark ? 1 : 0, alpha: (dark ? 0.05 : 0.04) * fade).cgColor)
+            for x in stride(from: CGFloat(6), to: bounds.width, by: 12) {
+                ctx.fillEllipse(in: CGRect(x: x-1, y: y-1, width: 2, height: 2))
+            }
+        }
+    }
+}
+
 /// 收藏夹网格页：系统大标题「收藏夹」+ 右上「+」，网格一行两个文件夹卡片。
 /// 入口：「我的」页「我的收藏」。点卡片进收藏夹视频列表，长按出系统上下文菜单。
 final class MobileFavoriteFoldersViewController: UIViewController {
@@ -536,19 +315,9 @@ final class MobileFavoriteFoldersViewController: UIViewController {
     /// 预览用的假收藏夹（只用于本地核对版式）。
     private static let previewFolders: [FavFolder] = [
         FavFolder(id: 9001, title: "默认收藏夹", coverURL: nil, count: 12),
-        FavFolder(id: 9002, title: "影视剪辑", coverURL: nil, count: 3, isPrivate: true),
-        FavFolder(id: 9003, title: "学习资料", coverURL: nil, count: 2),
+        FavFolder(id: 9002, title: "影视剪辑与电影制作幕后花絮合集", coverURL: nil, count: 3, isPrivate: true),
+        FavFolder(id: 9003, title: "学习资料", coverURL: nil, count: 1),
         FavFolder(id: 9004, title: "空收藏夹", coverURL: nil, count: 0),
-    ]
-
-    /// 预览用的封面占位色（没有账号时也能看清叠层关系）。
-    private static let previewColors: [UIColor] = [
-        UIColor(hex: 0xFB7299),
-        UIColor(hex: 0x3EA6FF),
-        UIColor(hex: 0xFF8A3D),
-        UIColor(hex: 0x34C759),
-        UIColor(hex: 0xAF52DE),
-        UIColor(hex: 0x00B5C4),
     ]
 
     init() {
@@ -562,7 +331,7 @@ final class MobileFavoriteFoldersViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = AppleUI.Role.background
+        view.backgroundColor = UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0x101012 : 0xFAFAFA) }
         navigationItem.title = "收藏夹"
         navigationItem.largeTitleDisplayMode = .always
 
@@ -588,36 +357,27 @@ final class MobileFavoriteFoldersViewController: UIViewController {
     // MARK: 构建
 
     private func buildCollection() {
-        let layout = UICollectionViewCompositionalLayout { _, _ in
-            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .absolute(FavoriteFoldersMetrics.cardWidth),
-                heightDimension: .absolute(FavoriteFoldersMetrics.cardHeight)
-            ))
+        let layout = UICollectionViewCompositionalLayout { _, env in
+            let traits = env.traitCollection
+            let columns = traits.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
+            let available = max(1, env.container.effectiveContentSize.width - 40)
+            let width = (available - CGFloat(columns - 1) * 14) / CGFloat(columns)
+            let height = FavoriteFolderCardCell.height(for: width, traits: traits)
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(width), heightDimension: .absolute(height)))
             let group = NSCollectionLayoutGroup.horizontal(
-                layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .absolute(
-                        FavoriteFoldersMetrics.cardWidth * 2 + FavoriteFoldersMetrics.columnSpacing
-                    ),
-                    heightDimension: .absolute(FavoriteFoldersMetrics.cardHeight)
-                ),
-                subitems: [item, item]
-            )
-            group.interItemSpacing = .fixed(FavoriteFoldersMetrics.columnSpacing)
+                layoutSize: .init(widthDimension: .absolute(available), heightDimension: .absolute(height)),
+                repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(14)
             let section = NSCollectionLayoutSection(group: group)
-            // 行间距 20 按「主体底边」算：卡片的 tab / 封面露头向上侵入这一段留白。
-            section.interGroupSpacing = FavoriteFoldersMetrics.rowSpacing
-            section.contentInsets = NSDirectionalEdgeInsets(
-                top: FavoriteFoldersMetrics.tabHeight,
-                leading: FavoriteFoldersMetrics.pageMargin,
-                bottom: AppleUI.Metric.Grid.xl,
-                trailing: FavoriteFoldersMetrics.pageMargin
-            )
+            section.interGroupSpacing = 28
+            section.contentInsets = .init(top: 18, leading: 20, bottom: 32, trailing: 20)
             return section
         }
 
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
-        collectionView.backgroundColor = AppleUI.Role.background
+        collectionView.backgroundColor = .clear
+        collectionView.backgroundView = FolderPaper()
         collectionView.alwaysBounceVertical = true
         collectionView.showsVerticalScrollIndicator = false
         collectionView.contentInsetAdjustmentBehavior = .automatic
@@ -687,7 +447,7 @@ final class MobileFavoriteFoldersViewController: UIViewController {
             ),
             for: .normal
         )
-        button.tintColor = AppleUI.Role.brand
+        button.tintColor = UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0xFF6583 : 0xD9002B) }
         button.frame = CGRect(x: 0, y: 0, width: AppleUI.Metric.hitArea, height: AppleUI.Metric.hitArea)
         button.accessibilityLabel = "新建收藏夹"
         button.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
@@ -711,8 +471,6 @@ final class MobileFavoriteFoldersViewController: UIViewController {
     private func loadFolders(force: Bool) async {
         guard model.hasAccount, !Self.isPreview else { return }
         await model.loadPlaylists(force: force)
-        // 卡片的叠层封面来自收藏夹内前几条视频的封面，取到后缓存。
-        await model.loadFavoriteFolderPreviews(limit: 3)
     }
 
     @objc private func handleRefresh() {
@@ -750,7 +508,7 @@ final class MobileFavoriteFoldersViewController: UIViewController {
         if Self.isSkeleton { return .loading }
         if Self.isLoginGate { return .login }
         guard model.hasAccount else { return .login }
-        if isLoading { return .loading }
+        if isLoading && model.favoriteFolders.isEmpty { return .loading }
         if model.isLoadingPlaylists && model.favoriteFolders.isEmpty { return .loading }
         if model.playlistsError != nil && model.favoriteFolders.isEmpty { return .failed }
         if model.favoriteFolders.isEmpty { return .empty }
@@ -765,8 +523,12 @@ final class MobileFavoriteFoldersViewController: UIViewController {
     private func applyState() {
         let newMode = computeMode()
         let newSignature = currentSignature(mode: newMode)
-        guard newSignature != signature else { return }
+        guard newSignature != signature else {
+            if mode == .grid { loadMissingPreviews() }
+            return
+        }
         signature = newSignature
+        let refreshCells = mode == .grid && newMode == .grid && folders.map(\.id) == displayedFolders.map(\.id)
         mode = newMode
         folders = displayedFolders
 
@@ -776,33 +538,39 @@ final class MobileFavoriteFoldersViewController: UIViewController {
         // 网格始终留在层级里（大标题靠它撑开），空态 / 失败态盖在上面。
         collectionView.isHidden = mode == .login
         navigationItem.rightBarButtonItem = mode == .login ? nil : addItem
-        if mode == .grid || mode == .loading {
+        if refreshCells && !Self.isPreview {
+            for index in collectionView.indexPathsForVisibleItems where folders.indices.contains(index.item) {
+                guard let cell = collectionView.cellForItem(at: index) as? FavoriteFolderCardCell else { continue }
+                let folder = folders[index.item]
+                cell.configure(folder: folder, covers: model.favoriteFolderPreviews[folder.id] ?? [])
+            }
+        } else {
             collectionView.reloadData()
         }
-        if mode == .grid {
-            loadMissingPreviews()
-        }
+        if mode == .grid { loadMissingPreviews() }
     }
-    /// 新建 / 删除收藏夹后补一次叠层封面。
+
+    private var fetchingPreviews = false
     private func loadMissingPreviews() {
-        guard !Self.isPreview else { return }
-        let missing = model.favoriteFolders.contains { folder in
-            folder.count >= 2 && model.favoriteFolderPreviews[folder.id] == nil
-        }
-        guard missing else { return }
+        guard !Self.isPreview, !fetchingPreviews, model.hasAccount, !model.isLoadingPlaylists,
+              model.favoriteFolders.contains(where: {
+                  $0.count > 0 && $0.coverURL == nil && model.favoriteFolderPreviews[$0.id] == nil
+              }) else { return }
+        fetchingPreviews = true
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.model.loadFavoriteFolderPreviews(limit: 3)
-            self.applyState()
+            await model.loadFavoriteFolderPreviews(limit: 3)
+            fetchingPreviews = false
+            applyState()
         }
     }
 
     private func currentSignature(mode: ContentMode) -> String {
         let folderPart = displayedFolders
-            .map { "\($0.id)#\($0.title)#\($0.count)#\($0.isPrivate)" }
+            .map { "\($0.id)#\($0.title)#\($0.count)#\($0.isPrivate)#\($0.coverURL?.absoluteString ?? "")" }
             .joined(separator: "|")
         let previewPart = model.favoriteFolderPreviews
-            .map { "\($0.key):\($0.value.count)" }
+            .map { "\($0.key):\($0.value.first?.absoluteString ?? "")" }
             .sorted()
             .joined(separator: "|")
         return "\(mode.rawValue)|\(folderPart)|\(previewPart)|\(model.playlistsError ?? "")"
@@ -869,13 +637,8 @@ extension MobileFavoriteFoldersViewController: UICollectionViewDataSource {
         if let cell, folders.indices.contains(indexPath.item) {
             let folder = folders[indexPath.item]
             if Self.isPreview {
-                // 预览态：用本地占位色代替真实封面。
-                let color = Self.previewColors[indexPath.item % Self.previewColors.count]
-                cell.configure(
-                    folder: folder,
-                    covers: [],
-                    coverPlaceholder: color
-                )
+                let covers = model.videos.compactMap(\.coverURL)
+                cell.configure(folder: folder, covers: Array(covers.dropFirst(indexPath.item).prefix(1)))
             } else {
                 cell.configure(folder: folder, covers: model.favoriteFolderPreviews[folder.id] ?? [])
             }

@@ -476,6 +476,7 @@ extension AppModel {
         historyStatusLoaded = false
         profileError = nil
         uploadsPager.reset()
+        invalidateHistoryRequests()
         historyPager.reset()
         laterPager.reset()
         folderPager.reset()
