@@ -71,7 +71,7 @@ final class UPHeaderView: UIView {
         }
         statsRow.addArrangedSubview(statColumn(up?.follower, "粉丝"))
         statsRow.addArrangedSubview(statColumn(up?.following, "关注"))
-        statsRow.addArrangedSubview(statColumn(up?.archiveCount, "投稿"))
+        statsRow.addArrangedSubview(statColumn((up?.archiveCount ?? 0) > 0 ? up?.archiveCount : nil, "投稿"))
 
         let infoStack = UIStackView(arrangedSubviews: [nameRow])
         infoStack.axis = .vertical

@@ -83,7 +83,8 @@ extension AppModel {
             async let videosTask = fetchUPVideos(mid: mid, page: 1)
             async let relationTask = fetchUPRelation(mid: mid)
             let stat = await statTask
-            let card = await cardTask
+            var card = await cardTask
+            if card == nil { card = await fetchUPCard(mid: mid) }
             let videos = (try? await videosTask) ?? []
             let relation = await relationTask
             guard activeUPMid == mid else { return }
@@ -97,7 +98,7 @@ extension AppModel {
                 follower: stat?.follower ?? 0,
                 following: stat?.following ?? 0,
                 topPhotoURL: placeholder.topPhotoURL,
-                archiveCount: card?.archiveCount ?? videos.count,
+                archiveCount: card?.archiveCount ?? (videos.count >= libraryPageSize ? 0 : videos.count),
                 isFollowed: card?.following ?? false,
                 isBlocked: relation?.attribute == 128
             )

@@ -29,6 +29,19 @@ final class MobileUpSpaceViewController: LibraryListPageController {
         return nil
     }
 
+    /// 无横幅时,头像顶边距返回按钮底边约 24pt(返回按钮底边约 y=106,头像顶 = 130)。
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let hasBanner = up?.topPhotoURL != nil
+        let base = scrollView.adjustedContentInset.top - scrollView.contentInset.top
+        let target: CGFloat = hasBanner ? 0 : min(0, 114 - base)
+        if abs(scrollView.contentInset.top - target) > 0.5 {
+            let atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 1
+            scrollView.contentInset.top = target
+            if atTop { scrollView.contentOffset.y = -scrollView.adjustedContentInset.top }
+        }
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         restoreSnapshotIfNeeded()
         super.viewWillAppear(animated)
